@@ -25,13 +25,16 @@ Built for the Volopay Product & Tech take-home: *"Build a business that runs on 
 
 ## The problem
 
-The costliest email a finance team gets says: *"our bank details have changed, please pay the new account."*
+The costliest email a finance team gets says: *"our bank details have changed, please pay the new account."* It happens in every country where businesses pay suppliers by bank transfer. The latest official figures:
 
+- **United States:** business email compromise cost **about US$3 billion in 2025**, the second-costliest cybercrime after investment fraud, according to the FBI's 2025 Internet Crime Report ([ABA Banking Journal](https://bankingjournal.aba.com/2026/04/fbi-cybercrime-losses-increased-26-in-2025/)).
+- **Australia:** payment redirection scams cost **A$166.8 million in 2025, up 9.3%**, the second-largest scam loss category ([National Anti-Scam Centre, Targeting Scams 2025](https://www.scamwatch.gov.au/research-and-resources/targeting-scams-report)).
+- **United Kingdom:** invoice and mandate fraud fell to **£41.3 million in 2025 (2,305 cases)**, the lowest on record ([UK Finance Annual Fraud Report 2026](https://www.ukfinance.org.uk/policy-and-guidance/reports/annual-fraud-report-2026)). The UK has had bank name checks the longest (Confirmation of Payee), so it still loses tens of millions a year even with them.
 - **Singapore:** police counted at least **66 cases and S$19 million lost** to this vendor bank-change scam between 1 January and 20 May 2026 ([SPF advisory](https://www.police.gov.sg/media-hub/news/2026/05/20260520_police_advisory_on_business_email_compromise_scams_involving_requests_to_update_vendors)).
 - **India:** a Hyderabad firm lost **₹1.5 crore** to an email from a domain with one extra letter ([Siasat, Nov 2026](https://www.siasat.com/hyderabad-semiconductor-firm-loses-rs-1-5-crore-in-email-spoofing-3581019/)). Similar cases hit firms in Pune, Indore and Odisha in 2025–26.
 - **Free bank name checks don't close the gap.** India's RBI beneficiary name look-up (free since April 2025) shows the account name, but the payer can still pay at their discretion, and it doesn't cover cross-border payments. The UK, EU and Australia have similar free name checks. None of them proves that the real supplier asked for the change, that someone called back on a known number, or that a second person approved.
 
-**PayeeLock is that missing layer:** the enforced process and the proof.
+**PayeeLock is that missing layer:** the enforced process and the proof. The rules work in any country. The demo is set up for India first, and it already has checks for Singapore, Indonesia, the Philippines and Australia (tax papers, withholding deadlines, ABN). Adding a country means adding its ID checks and tax rules.
 
 ---
 
