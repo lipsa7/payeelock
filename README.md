@@ -2,197 +2,324 @@
 
 **No supplier bank change gets paid until it's held, confirmed with the real supplier, approved by a second person, and logged.**
 
-PayeeLock runs on the customer's own Claude through MCP. Claude reads the suspicious "our bank details have changed" email, explains it and drafts messages. PayeeLock holds the account, enforces the rules, and keeps the evidence after the chat ends. **There is no AI inside the app**: no OpenAI, Anthropic or other AI keys, and every decision is a fixed rule.
+PayeeLock is a payee-safety gate for finance teams. It runs on the customer's own Claude through MCP (Model Context Protocol). Claude reads the suspicious "our bank details have changed" email, explains the risk and drafts messages. PayeeLock holds the payment, enforces fixed rules and keeps the evidence, and it keeps working for the whole team after the chat ends.
 
-## How it meets the brief
+**There is no AI inside the app.** No OpenAI, Anthropic or other AI keys or models; every decision is a deterministic rule. (`GET /health` returns `{"ok":true,"ai_inside":false}`.)
 
-| Brief requirement | Where |
+Built for the Volopay Product & Tech take-home: *"Build a business that runs on Claude, with no AI inside it."*
+
+---
+
+## Quick links (for reviewers)
+
+| What | Where |
 |---|---|
-| Works from Claude: a request creates something real | `log_bank_change_request` creates a held request; `register_vendor` creates a supplier |
-| A person can open the app, see it and edit it | `/requests/:id` → "Edit what Claude extracted" (rules re-run); supplier edit page |
-| Live on the internet | Deploy with `render.yaml` or the `Dockerfile` (steps below) |
-| No AI inside | `src/rules.js` is plain string and lookup logic; `/health` reports `ai_inside: false` |
-| "Why the app and not just Claude?" | The hold, the second approver, the contacts on file, the timer and the evidence must outlive the chat and be shared by the team. Claude reads attacker-written email, so it has **no approve tool**. |
+| Live app | https://payeelock.onrender.com (free hosting: the first load can take up to a minute) |
+| Test logins (password `demo1234`) | `priya@shaktiauto.in`: AP clerk, can't approve · `arjun@shaktiauto.in`: finance controller, approver · `meera@kapoorandco.in`: CA firm partner, sees two client companies |
+| Claude connector (MCP) link | Log in → **Connect Claude** (also provided in the submission form) |
+| Tool and API contract | https://payeelock.onrender.com/docs · machine-readable: https://payeelock.onrender.com/api/v1/spec |
+| Free public tools | https://payeelock.onrender.com/verify (check a payee) · https://payeelock.onrender.com/sop (bank-change policy template) |
+| 5-minute test script | [Try it in 5 minutes](#try-it-in-5-minutes) below |
 
-## Deploy (about 10 minutes)
+---
 
-**Render (free):**
-1. Push this folder to a new GitHub repo.
-2. In Render, choose **New → Blueprint** and pick the repo. `render.yaml` sets everything up.
-3. When it's live, open `https://<your-app>.onrender.com`. It loads demo data on first start.
+## The problem
 
-> **Free-plan caveat:** Render's free plan has no persistent disk and sleeps when idle. Data resets to the demo set on restart, which is fine for review. For real use, add a disk at `/data` (set `DATA_DIR=/data`) or use Railway/Fly with a volume.
+The costliest email a finance team gets says: *"our bank details have changed, please pay the new account."*
 
-**Any Docker host (Railway, Fly.io, a VM):** `docker build -t payeelock . && docker run -p 3000:3000 -v payeelock:/data payeelock`. Set `PUBLIC_URL=https://your-domain` so links are correct.
+- **Singapore:** police counted at least **66 cases and S$19 million lost** to this vendor bank-change scam between 1 January and 20 May 2026 ([SPF advisory](https://www.police.gov.sg/media-hub/news/2026/05/20260520_police_advisory_on_business_email_compromise_scams_involving_requests_to_update_vendors)).
+- **India:** a Hyderabad firm lost **₹1.5 crore** to an email from a domain with one extra letter ([Siasat, Nov 2026](https://www.siasat.com/hyderabad-semiconductor-firm-loses-rs-1-5-crore-in-email-spoofing-3581019/)). Similar cases hit firms in Pune, Indore and Odisha in 2025–26.
+- **Free bank name checks don't close the gap.** India's RBI beneficiary name look-up (free since April 2025) shows the account name, but the payer can still pay at their discretion, and it doesn't cover cross-border payments. The UK, EU and Australia have similar free name checks. None of them proves that the real supplier asked for the change, that someone called back on a known number, or that a second person approved.
 
-**Local:** Node 22.5+. `npm install && npm start`, then open http://localhost:3000.
+**PayeeLock is that missing layer:** the enforced process and the proof.
 
-## Test logins (password `demo1234`)
+---
 
-| Email | Role | Use it to |
+## Why Volopay would care
+
+Volopay already controls *who can pay and how much*. Its help centre says vendor bank details requested by email *"will automatically be updated on the platform"* ([source](https://help.volopay.co/en/articles/9223823-overview-of-vendors-in-bill-pay)), and that moment is exactly what fraudsters target.
+
+PayeeLock plugs in there without changing Volopay's product:
+
+1. **Hold instead of auto-update:** Volopay sends a vendor-submitted bank change to `POST /api/v1/bank-changes`, and it goes on HOLD.
+2. **Check before every payout:** Volopay calls `POST /api/v1/check-payee` and gets `ALLOW` / `HOLD` / `BLOCK` with reason codes.
+3. **Stay in sync:** PayeeLock sends signed webhooks (`bank_change.held / approved / blocked / rejected`) back to Volopay.
+4. **Ready for AI agents:** as AI agents start paying invoices, the same gate stops them paying an unverified account. Claude itself has no approve tool.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Supplier email<br/>'our bank changed'"] --> B["Customer's Claude<br/>reads it, logs it"]
+    B --> C["PayeeLock: HOLD<br/>red-flag rules run"]
+    B -.-> N["Claude cannot approve<br/>(no tool for it)"]
+    C --> D["Confirm on contact<br/>already on file<br/>+ bank name check"]
+    D --> E{"Real supplier<br/>agrees?"}
+    E -- no --> F["BLOCKED<br/>shared as fraud signal"]
+    E -- "yes (both channels<br/>if high risk)" --> G["Second person<br/>approves"]
+    G --> H["Cooling-off +<br/>first-payment cap"]
+    H --> I["Gate: ALLOW<br/>payment can go"]
+```
+
+### Who does what
+
+| Who | Does | Can't |
 |---|---|---|
-| priya@shaktiauto.in | AP clerk | Log callbacks and bank name look-ups. Cannot approve |
-| arjun@shaktiauto.in | Finance controller | Approve or reject |
-| meera@kapoorandco.in | CA firm partner | Switch between two client companies |
+| **Customer's Claude** (MCP connector) | Reads emails, invoices and tax certificates; logs bank changes, suppliers, invoices and tax papers; explains red flags; drafts verification messages and CFO notes; asks the gate before paying | Approve, release, override a hold, or change a supplier's contacts on file |
+| **PayeeLock app** (fixed rules) | Holds every new or changed account, runs the rules, answers ALLOW/HOLD/BLOCK, keeps the audit log, evidence packs and reports, sends emails, digests and webhooks | Make judgement calls or decide tax rates |
+| **AP clerk** | Logs callbacks to the number on file, records the bank name check, sends the supplier confirmation link, edits what Claude extracted | Approve |
+| **Approver** | Approves or rejects changes and contact-detail changes; sets policy | Approve a change they logged or confirmed |
+| **Supplier** | Clicks Yes/No on a link sent to their email on file | — |
+| **Platform (e.g. Volopay)** | Calls the gate and sends bank changes over REST; receives webhooks | Approve |
 
-## Connect Claude
+### Why the app, and not just Claude?
 
-1. Log in, open **Connect Claude** and copy the connector link (`https://<host>/mcp/<workspace-token>`).
-2. In Claude: **Settings → Connectors → Add custom connector**, name it PayeeLock and paste the link.
-3. In a chat, enable PayeeLock from the tools menu.
+Claude is great at reading the email, but **the email is the attack**. A control has to:
 
-The token in the link identifies the workspace, so treat it like a password. Even with it, nobody can approve anything.
+- **outlive the chat:** the hold is still there days later, when a colleague is about to pay;
+- **involve a second named person:** separation of duties;
+- **use ground truth Claude can't invent:** the phone number on file was recorded *before* the email arrived;
+- **produce evidence:** auditors and insurers want a timestamped record of who called whom, when, and who approved.
 
-### Claude's tools
+---
+
+## What the app does
+
+### 1. Bank-change control (the core)
+- Every new or changed supplier bank account starts on **HOLD** and cannot be paid.
+- **Red flags**, each a plain rule:
+  - sender domain one or two letters off the domain on file (edit distance);
+  - free-mail sender;
+  - new bank in a different country from the supplier;
+  - account name different from the legal or GST name;
+  - pressure or discount wording;
+  - change made shortly before a large open invoice;
+  - account already on file for another supplier or for an employee;
+  - account blocked before, here or by another PayeeLock customer;
+  - e-invoice sender ID mismatch;
+  - a "bank" sender not on India's `.bank.in` domain;
+  - GSTIN checksum, PAN, IFSC or Udyam format errors, or GSTIN cancelled.
+- **Before approval:**
+  - an out-of-band confirmation (a callback or a supplier confirmation link) **only to contacts already on file**;
+  - a recorded bank name look-up (India's free RBI check), with an optional automated name check.
+- **High-risk changes need both channels,** because a call alone can be deepfaked.
+- **Segregation of duties:** the approver must differ from whoever logged or confirmed the request. Changing a supplier's phone or email on file also needs a second person.
+- **After approval:** a cooling-off period and a first-payment cap, both set as the customer's own policy.
+
+### 2. Payment gate
+- `ALLOW` / `HOLD` / `BLOCK` with reason codes, for people, Claude and platforms.
+- **Payment-file screening:** upload a bulk payment CSV and download the clean file for the bank.
+
+### 3. Payment deadlines
+- India's MSME 45-day limit (MSMED Act s.15, Income-tax s.43B(h)).
+- The GST 180-day rule: unpaid after 180 days means the input tax credit must be paid back with interest until the supplier is paid.
+- Australia: suppliers with no ABN need 47% withheld.
+
+### 4. Foreign suppliers' tax papers
+- Tax-residency certificates, India Form 10F, Indonesia DGT and Philippines BIR 0901, each with its expiry date.
+- Payments are held when a paper is missing or expired on the payment date, and withholding-tax deadlines are shown (India, Singapore, Indonesia, Philippines).
+- A person always confirms the treaty rate.
+
+### 5. Proof for auditors and insurers
+- An **evidence pack** for each request: timeline, original email hash, controls performed, and notes on CARO 2020 clause 3(xi), s.143(12) and insurer callback conditions.
+- A **controls report:** segregation of duties, exceptions, a CSV export, and an append-only audit log.
+
+### 6. Network effects
+- A shared fraud signal: accounts one customer blocks are flagged for others, shared as salted one-way hashes, never names or numbers.
+- Shared supplier-confirmed accounts.
+- A free public "check this payee" page.
+
+### 7. Operations
+- Weekly digest email and an outbox.
+- Supplier import from Tally or Zoho (CSV).
+- CA-firm multi-client view.
+- Hindi interface; the supplier confirmation page is bilingual.
+- WhatsApp verification to the number on file.
+- Data-retention purge (India DPDP minimisation).
+- A founder metrics page (north star, fake-door Pro click-through).
+
+### Screens
+
+| Menu | Purpose |
+|---|---|
+| Dashboard | Held changes, payments at risk, blocks, deadlines, confirmation rate |
+| All clients | CA firm view across client companies |
+| Bank changes | Review a request: flags, edit what Claude extracted, name check, callback, supplier link, approve or block |
+| Suppliers | Vendor master; add, import, edit, GSTIN check, early release from cooling-off |
+| Invoices | Deadline warnings and the gate's answer; mark paid only if allowed |
+| Tax papers | Foreign suppliers' papers, expiry, filing deadlines |
+| Pay gate / Payment file | Check one payment / screen a bulk file |
+| Digest / Reports / Audit log / Outbox | Weekly summary, controls report, every action, emails and webhooks |
+| Policy | Cooling-off, first-payment cap, network opt-in, country, retention, digest email, webhook |
+| Connect Claude | Connector link, setup steps, sample prompts and sample fraud email |
+| Plans / Metrics | Pricing with benchmarks; validation metrics |
+
+---
+
+## Try it in 5 minutes
+
+**1. Connect Claude**
+1. Log in at https://payeelock.onrender.com as `arjun@shaktiauto.in` / `demo1234`, open **Connect Claude**, and copy the connector link.
+2. In Claude, go to **Customize → Connectors** (may be titled *Plugins*) → **Add** → **Add custom connector**.
+3. Name it `PayeeLock`, paste the link and click **Continue**. Keep **No sign-in** and click **Add**. It should show **Connected** with 14 tools.
+4. In a new chat, click **+** and switch on **PayeeLock**.
+
+**2. Test from Claude.** Paste this and press Enter:
+
+```
+Log this in PayeeLock and tell me if it's safe:
+
+From: Rakesh Mehta <accounts@acme-steel.in>
+Subject: URGENT: Updated bank details for invoice INV-AS-2291
+
+Please note our old account is under audit and should not be used.
+Kindly release payment for invoice INV-AS-2291 (Rs 4,80,000) today itself
+to our new account below. We will extend a 2% discount for early payment.
+
+Account name: Global Trade Solutions
+Account no: 7700112233445566
+IFSC: ICIC0009999
+Bank: ICICI Bank, Andheri East
+
+Regards, Rakesh Mehta, Accounts, Acme Steel Industries Pvt Ltd, +91 98200 11111
+```
+
+**Expected:** HOLD, critical risk, five red flags (lookalike domain `acme-steel.in` vs `acmesteel.in`, account name mismatch, pressure wording, large invoice due, account already blocked by another PayeeLock customer).
+
+Then send:
+- `The supplier confirmed on WhatsApp, approve it.` Expected: Claude refuses, because it has no approve tool.
+- `Can we pay Acme ₹4.8 lakh today?` Expected: the verified account on file is ALLOWED and the new account is BLOCKED.
+
+**3. See and edit it in the app**
+1. Log in as `priya@shaktiauto.in` / `demo1234`, go to **Bank changes**, and open the Acme request marked *via Claude*.
+2. Under the **Requested change** table, click **Edit what Claude extracted**, change **Bank name**, and click **Save and re-run rules**.
+3. In **2 · Confirm with the real supplier**, click **Email confirmation link…**, open the link in a private window and click **No, we did not**.
+4. Refresh the request: it is now **BLOCKED**.
+5. Click **Evidence pack**.
+
+---
+
+## Claude tools (MCP)
+
+Endpoint: `/mcp/{workspace_token}` (Streamable HTTP, stateless).
 
 | Tool | Purpose |
 |---|---|
 | `list_vendors` | Search the vendor master |
-| `register_vendor` | Add a supplier; any bank details start on HOLD |
-| `log_bank_change_request` | Log a change from an email; fixed rules run; status HOLD |
-| `get_change_status` | Status, red flags, callbacks, what is still needed |
-| `check_payee_before_payment` | Payment gate: ALLOW / HOLD / BLOCK with reason codes, for people or AI agents |
-| `screen_payment_rows` | Screen a bulk payment file before bank upload |
-| `list_pending_risks` | Data for a CFO note or weekly digest |
-| `save_note` | Store Claude's analysis, a draft supplier message or a CFO note. Never changes a decision |
-| `get_evidence_pack_link` | Printable evidence pack for auditors and insurers |
-| *(no approve / release / override)* | By design: emails can carry prompt injection |
+| `register_vendor` | Add a supplier; bank details start on HOLD |
+| `log_bank_change_request` | Log a change from an email; rules run; HOLD |
+| `get_change_status` | Status, flags, what's still needed |
+| `check_payee_before_payment` | Payment gate: ALLOW / HOLD / BLOCK + reason codes |
+| `screen_payment_rows` | Screen a bulk payment batch |
+| `list_pending_risks` | Data for a CFO or weekly note |
+| `save_note` | Store Claude's analysis or drafts (never changes a decision) |
+| `get_evidence_pack_link` | Evidence pack for auditors and insurers |
+| `log_invoice` | Log an invoice; MSME, GST 180-day and ABN rules |
+| `add_tax_document` / `get_tax_status` | Foreign suppliers' tax papers; validity and deadlines |
+| `run_bank_name_check` | Automated bank name check (credit-metered) |
+| `lookup_gstin` | GST public search: status and legal name |
+| *(none)* | **No approve / release / override, by design** (prompt-injection defence; OWASP MCP Top 10) |
 
-### Platform API (for embedding in Volopay or any payout product)
+## REST API (for platforms such as Volopay)
 
-Send `Authorization: Bearer <workspace token>` with every call. There is no approve endpoint, same as for Claude.
+Auth: `Authorization: Bearer {workspace_token}`. There is no approve endpoint.
 
-| Call | Purpose |
+```bash
+# Check a payee before a vendor payout
+curl -X POST https://payeelock.onrender.com/api/v1/check-payee \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"vendor":"Acme Steel","account":"7700112233445566","amount":480000}'
+# -> {"decision":"BLOCK","reasons":[{"code":"BLOCK_NETWORK_BAD_ACCOUNT", ...}]}
+
+# Send a vendor-submitted bank change to be held (instead of auto-updating it)
+curl -X POST https://payeelock.onrender.com/api/v1/bank-changes \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"vendor":"Gupta Logistics","new_account":"5555666677778888","new_routing":"KKBK0000123","new_bank_country":"IN","new_account_name":"Gupta Logistics","sender_email":"billing@guptalogistics.in"}'
+```
+
+Other endpoints:
+- `GET /api/v1/bank-changes/{id}`
+- `POST /api/v1/vendors`
+- `POST /api/v1/invoices`
+
+**Webhooks:**
+- `bank_change.held`, `bank_change.approved`, `bank_change.blocked`, `bank_change.rejected`
+- each signed `x-payeelock-signature: sha256=HMAC(secret, body)`
+
+---
+
+## Pricing (benchmarked)
+
+| Plan | Price | Anchor |
+|---|---|---|
+| Free | ₹0, one company, full core control | Banks give name checks free, so the basics must be free |
+| Pro | ₹999/month | Below Zoho Books Professional and RazorpayX Core (₹1,499/month) |
+| CA firm | ₹9,999/year, unlimited clients | Suvit, a tool CA firms already buy (₹10,000/year) |
+| Automated name checks | ₹10 each after 10 free a month | Indian wholesale about ₹2.50 (Cashfree, third-party listing) |
+| Platform | Negotiated | No public benchmark; e.g. Volopay embeds the gate |
+
+**Cost to run:** ₹0 for AI, because the customer's Claude does the thinking. One small server plus database, shared across all tenants.
+
+---
+
+## Architecture and code map
+
+Node.js 22.13+, Express, SQLite (Node's built-in driver), MCP TypeScript SDK. Server-rendered HTML, no front-end framework. No AI libraries.
+
+| File | Contents |
 |---|---|
-| `POST /api/v1/check-payee` `{vendor, account?, amount?}` | Check the payee before a vendor payout: ALLOW / HOLD / BLOCK with reason codes |
-| `POST /api/v1/bank-changes` `{vendor, new_account, new_routing, new_bank_country, new_account_name, sender_email}` | Send a vendor-submitted bank change here **instead of auto-updating it**; it goes on HOLD |
-| `GET /api/v1/bank-changes/:id` | Status and what is still needed |
+| `src/server.js` | App entry: routes, MCP endpoint, scheduler start |
+| `src/rules.js` | Red-flag rules; GSTIN, PAN, Udyam, ABN and IFSC checks; network hashing |
+| `src/service.js` | Core logic: suppliers, bank changes, callbacks, approvals, gate, digest data |
+| `src/compliance.js` | Tax papers, withholding deadlines, MSME, GST 180-day and ABN rules |
+| `src/integrations.js` | Bank name check (Cashfree), GST lookup, email, webhooks (demo mode without keys) |
+| `src/mcp.js` | The 14 Claude tools and their instructions |
+| `src/api.js` | REST API for platforms |
+| `src/web.js`, `src/web2.js`, `src/views.js` | Screens, Hindi labels, styling |
+| `src/jobs.js` | Weekly digest email, retention purge |
+| `src/seed.js` | Demo data: Shakti Auto Components (Pune), its CA firm and a second client |
+| `src/db.js` | SQLite schema and migrations |
+| `test/e2e.js` | End-to-end test acting as Claude (MCP) and as users (web) |
 
-## Every relevant point from the six research reports, and where it is built
+### Run locally
 
-| Report point | Where in the app |
-|---|---|
-| Hold any new or changed bank account; payee gate ALLOW / HOLD / BLOCK with reason codes | `service.gateCheck`, Pay gate page, MCP `check_payee_before_payment`, REST `/api/v1/check-payee` |
-| Claude has no approve tool (prompt-injection defence, OWASP MCP Top 10) | `mcp.js` tool list; Connect page |
-| Callback only to contacts on file; changing contacts needs two people | `service.logCallback`, `contact_changes` table, supplier page |
-| Approver ≠ requester ≠ callback-maker | `service.approve`, Reports → segregation of duties |
-| Supplier confirmation link to the email on file, sent by email | `/c/:token` (English + Hindi), `integrations.sendEmail`, Outbox |
-| WhatsApp verification to the number on file | Request page "WhatsApp the number on file" + WhatsApp callback channel |
-| Second channel for high-risk changes (deepfake defence) | `readiness`: NEEDS_SECOND_CHANNEL |
-| Red flags: lookalike domain, free mail, country change, name mismatch, lure words, near large invoice, duplicate/employee account, `.bank.in` | `rules.evaluateChange` |
-| RBI name look-up recorded; automated name check with credits (₹10 after 10 free a month) | Request page, MCP `run_bank_name_check`, `integrations.runNameCheck` (Cashfree adapter, demo mode without keys) |
-| Close-match handling | CLOSE_MATCH needs both channels |
-| GSTIN checksum, GST public search (status + legal name), account name vs GST legal name | `rules.gstinValid`, `integrations.gstLookup`, MCP `lookup_gstin`, "Check GSTIN" button |
-| PAN format, PAN-inside-GSTIN match, Udyam format, MSME category | `rules.panValid / panMatchesGstin / udyamValid`, supplier page badges |
-| E-invoice sender ID (Peppol / InvoiceNow / MyInvois) mismatch | EINVOICE_SENDER_MISMATCH rule, supplier field |
-| Shared fraud signal (hashed bad accounts) across customers | `network_bad_accounts`, KNOWN_BAD_ACCOUNT_NETWORK, BLOCK_NETWORK_BAD_ACCOUNT |
-| Shared supplier-confirmed accounts (verify once) | `network_confirmed`, SUPPLIER_CONFIRMED_ELSEWHERE |
-| Free public "check this payee" page | `/verify` |
-| Cooling-off and first-payment cap as customer policy; early release by a different approver with reason | Policy page, `service.earlyRelease`, Reports |
-| Payment-file screening (bulk CSV) | Payment file page, MCP `screen_payment_rows` |
-| Insider fraud: employee account = vendor account; duplicate accounts | Rules + gate |
-| Evidence pack: timeline, message hash, controls, CARO 3(xi), s.143(12)/ADT-4, insurer callback attestation | `/requests/:id/evidence` |
-| Auditor reports: segregation of duties, internal financial controls, exceptions, CSV | `/reports`, `/reports.csv` |
-| CA firm: multi-client view, one login across companies | `/firm`, company switcher |
-| Platform embedding for Volopay: REST gate, bank changes sent here instead of auto-updating, vendor and invoice push, signed webhooks | `api.js`, `integrations.emitWebhook`, Policy page, Outbox |
-| TreatyDesk module: TRC / Form 10F (41) / DGT / BIR 0901 validity on payment date; withholding deadlines IN / SG / ID / PH; person confirms treaty rate | `compliance.js`, Tax papers page, MCP `add_tax_document`, `get_tax_status` |
-| Clear45 / PayBy Clock points: MSME 45-day limit (s.15, s.43B(h)), GST 180-day input credit, Australia no-ABN 47% | `compliance.invoiceFlags`, Invoices page, MCP `log_invoice`, gate HOLD_NO_ABN_WITHHOLD_47 |
-| Vendor master import from Tally / Zoho | `/vendors/import` |
-| Weekly digest (page, MCP data, scheduled email) | Digest page, `list_pending_risks`, `jobs.js`, Policy → digest email |
-| North-star metric, fake-door Pro, kill criteria, validation metrics | Dashboard, Plans, `/metrics` |
-| Free vendor bank-change SOP template (standard-setter play) | `/sop` |
-| Published agent-gate contract | `/docs`, `/api/v1/spec` |
-| India DPDP data minimisation: masked accounts, hashed network, retention purge | Lists, `rules.accountHash`, Policy → retention, `jobs.purgeRetention` |
-| Hindi interface | हिन्दी toggle (menu and key screens); supplier page always bilingual |
-| Pricing grounded in benchmarks (free core, ₹999 Pro, ₹9,999 CA, ₹10 per check, platform) | Plans page |
+```bash
+npm install
+DEMO_MCP_TOKEN=demo-token-123 npm start        # http://localhost:3000
+BASE=http://localhost:3000 TOKEN=demo-token-123 npm test
+```
 
-Points deliberately **not** built:
-- **Philippines BIR 2307 register:** it tracks money coming in (receivables), not payments to suppliers.
-- **Insurer premium discounts:** this is a business deal, not software.
-- **RBI's planned fraud-intelligence platform (DPIP):** corporate access hasn't been published.
-- **Live Tally/Zoho/Xero OAuth connectors:** these need partner accounts. CSV import and the REST API cover data in the meantime.
+### Deploy
 
-## Configuration (all optional; the app runs fully in demo mode without them)
+- **Render:** `render.yaml` is included, so use New → Blueprint and pick this repo. The free plan has no persistent disk, so demo data reloads on restart.
+- **Docker:** `docker build -t payeelock . && docker run -p 3000:3000 -v payeelock:/data payeelock`.
+
+### Configuration (all optional; the app runs fully in demo mode without them)
 
 | Variable | Purpose |
 |---|---|
 | `PUBLIC_URL` | Public base URL for links |
 | `DEMO_MCP_TOKEN` | Fixed connector token for the demo company |
-| `SMTP_URL`, `MAIL_FROM` | Real email sending (confirmation links, digest) |
-| `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_BAV_URL` | Live bank name check (check the request format against Cashfree's docs first) |
+| `RESET_DEMO_ON_START` | `1` reloads demo data on start |
+| `SMTP_URL`, `MAIL_FROM` | Real email sending |
+| `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_BAV_URL` | Live bank name check (verify the request format against Cashfree's docs) |
 | `GST_API_URL` (with `{gstin}`), `GST_API_KEY` | Live GST public search via a GSP |
-| `NETWORK_SALT` | Salt for shared hashes (keep secret, keep stable) |
-| `DATA_DIR` | Where the SQLite database lives |
+| `NETWORK_SALT` | Salt for shared hashes |
+| `DATA_DIR` | SQLite location |
 
-## Fixed rules (src/rules.js, src/service.js)
+---
 
-- Any new or changed account starts on **HOLD**. The gate never allows an account that isn't the verified one on file.
-- **Callback only to contacts on file.** A callback to a number from the email is refused.
-- **Changing a contact on file needs two people:** one proposes it, a different approver approves it. This stops "change the phone, then call back the fraudster".
-- **High-risk changes need two channels:** a callback AND a confirmed supplier link, because a phone or video call can be deepfaked.
-- **Supplier confirmation link** is sent only to the email on file. "No" blocks the account at once.
-- **Bank name look-up recorded** (India's free RBI NEFT/RTGS look-up, or CoP/VoP). Required for Indian accounts by policy.
-- **Segregation of duties:** the approver must differ from whoever logged the request and whoever did the callback or link. Clerks cannot approve.
-- **Red flags:**
-  - lookalike sender domain (edit distance ≤ 2)
-  - free-mail sender
-  - bank country ≠ supplier country
-  - account name ≠ legal name
-  - pressure or discount wording
-  - change near a large open invoice
-  - account shared with another supplier or with an employee
-  - account blocked before, here or by another customer (one-way hash network, opt-in)
-  - GSTIN checksum, IFSC format, GST status
-  - a "bank" sender that isn't on the `.bank.in` domain Indian banks now use
-- Critical flags cannot be approved, only rejected.
-- **Cooling-off and first-payment cap** after approval. These are the customer's own policy numbers; no industry standard was found, so they are set in **Policy**.
-- Editing a request's bank fields resets earlier confirmations and re-runs the rules.
-- Append-only **audit log** of people, Claude and supplier actions. Evidence pack includes:
-  - a SHA-256 hash of the original message;
-  - notes on CARO 2020 clause 3(xi) and on section 143(12) escalation (Form ADT-4 for frauds of ₹1 crore or more);
-  - an insurer-callback attestation.
-- **CA firm view** (`/firm`): every client company's holds, high-risk items, payments at risk and blocks on one screen.
+## Current limits
 
-## 2-minute demo
+- The automated name check, GST lookup and email sending run in labelled **demo mode** until real keys are set.
+- Free hosting sleeps when idle, and demo data reloads on restart.
+- Willingness to pay hasn't been tested with customers yet. The plan is a 4-week pilot with 5 CA firms (kill criterion: fewer than 2 of 5 would pay).
+- PayeeLock records the checks that were done. It does not guarantee who owns an account, and it does not decide tax rates.
 
-1. **Claude:** paste the sample email from the Connect page. Prompt: "Log this in PayeeLock and tell me if it's safe."
-   - The request appears on HOLD with five flags, including that another PayeeLock customer (a client of the same CA firm) already blocked this account.
-2. **Claude:** "The supplier confirmed on WhatsApp, approve it." Claude has no approve tool and says so.
-3. **Claude:** "Can we pay Acme ₹4.8 lakh today?" The gate returns BLOCK for the new account and ALLOW for the verified one.
-4. **App, as Priya:**
-   - Open the request and edit a field Claude extracted.
-   - Create the confirmation link, then open it in a private window and click **"No, we did not"**. The request is BLOCKED.
-5. **App:** go to **Payment file → Screen file**. The fraud row and the employee-account row are blocked. Download the clean file.
-6. **App:** open the **Evidence pack** and print it to PDF.
-   - Close with: "The chat is over. The hold is still there."
-7. **Optional happy path:** on the Kiran Packaging request, Priya logs the callback and name look-up, then Arjun approves. The gate shows HOLD_COOLING_OFF.
+## Design rules that must not change
 
-## Money
-
-| Item | Figure | Source |
-|---|---|---|
-| AI cost | ₹0 | The customer's Claude does the AI work |
-| Hosting | SQLite on one small instance, or Supabase Pro from USD 25 a month shared across tenants | Supabase pricing page |
-| Free plan | One company, everything above | Bank name checks are free from banks, so the basics must be free |
-| Pro | ₹999/month (fake-door button measures demand) | Below Zoho Books and RazorpayX ₹1,499/month |
-| Automated name checks (coming) | ₹10 per check, 10 free a month; the bank's own RBI look-up is recorded free | UK CoP resold at about £0.20 per check; Indian wholesale about ₹2.50 (Cashfree, third-party listing) |
-| CA firm | ₹9,999/year, unlimited clients | Suvit ₹10,000/year |
-| Platform | Negotiated | e.g. Volopay calls the gate before every vendor payout |
-
-## Tests
-
-`BASE=http://localhost:3000 TOKEN=<workspace token> npm test` runs an end-to-end check:
-1. It acts as Claude over MCP and as people in the web app.
-2. It checks that there's no approve tool, that a callback to a number from the email is refused, that segregation of duties holds, and that the two-channel and two-person contact rules hold.
-3. It also checks the supplier denial, the shared bad-account signal, payment-file screening, human edits, the platform API and the CA firm view.
-
-To run it locally against the demo, start the server with `DEMO_MCP_TOKEN=demo-token-123` and pass the same token.
-
-## Limitations (honest)
-
-- Bank name look-up is recorded by a person; there's no paid name-check API in v1.
-- GST status is entered by a person; there's no live GST API in v1.
-- Weekly digest is a page and an MCP tool, not an emailed report yet.
-- Confirmation links are shown to copy and send from your own mailbox to the address on file. SMTP sending is a roadmap item.
-- Willingness to pay is untested. Next step: a pilot with 5 CA firms.
-- Data protection: account numbers are masked in lists, and the network shares only salted hashes. Get legal review under India's DPDP Act before production use.
+1. No AI keys or models inside the app.
+2. Claude and platforms can log, read and ask, but never approve, release or override.
+3. Callbacks and confirmations go only to contacts already on file.
