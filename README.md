@@ -2,7 +2,7 @@
 
 **No supplier bank change gets paid until it's held, confirmed with the real supplier, approved by a second person, and logged.**
 
-PayeeLock is a payee-safety gate for finance teams. It runs on the customer's own Claude through MCP (Model Context Protocol). Claude reads the suspicious "our bank details have changed" email, explains the risk and drafts messages. PayeeLock holds the payment, enforces fixed rules and keeps the evidence, and it keeps working for the whole team after the chat ends.
+PayeeLock is a payee-safety gate for finance teams of any size, in any country. It runs on the customer's own Claude through MCP (Model Context Protocol). Claude reads the suspicious "our bank details have changed" email, explains the risk and drafts messages. PayeeLock holds the payment, enforces fixed rules and keeps the evidence, and it keeps working for the whole team after the chat ends.
 
 **There is no AI inside the app.** No OpenAI, Anthropic or other AI keys or models; every decision is a deterministic rule. (`GET /health` returns `{"ok":true,"ai_inside":false}`.)
 
@@ -34,7 +34,21 @@ The costliest email a finance team gets says: *"our bank details have changed, p
 - **India:** a Hyderabad firm lost **₹1.5 crore** to an email from a domain with one extra letter ([Siasat, Nov 2026](https://www.siasat.com/hyderabad-semiconductor-firm-loses-rs-1-5-crore-in-email-spoofing-3581019/)). Similar cases hit firms in Pune, Indore and Odisha in 2025–26.
 - **Free bank name checks don't close the gap.** India's RBI beneficiary name look-up (free since April 2025) shows the account name, but the payer can still pay at their discretion, and it doesn't cover cross-border payments. The UK, EU and Australia have similar free name checks. None of them proves that the real supplier asked for the change, that someone called back on a known number, or that a second person approved.
 
-**PayeeLock is that missing layer:** the enforced process and the proof. The rules work in any country. The demo is set up for India first, and it already has checks for Singapore, Indonesia, the Philippines and Australia (tax papers, withholding deadlines, ABN). Adding a country means adding its ID checks and tax rules.
+**PayeeLock is that missing layer:** the enforced process and the proof.
+
+## Who it's for
+
+**Any company that pays suppliers by bank transfer, of any size, in any country.**
+
+| Who | How they use it |
+|---|---|
+| Small and mid-size businesses | Free plan: one company, the full core control, no finance team needed |
+| Large companies and groups | Several approvers, payment-file screening, controls report and audit log for internal and external audit |
+| Accounting and CA firms | One login across all their client companies |
+| Payment and spend platforms (such as Volopay), banks, ERPs | Built into their own payout flow through the REST API and webhooks |
+| AI agents that pay invoices | Must ask the gate before paying; they can never approve |
+
+**Countries.** The core control works the same everywhere: hold, red flags, confirm on the contact on file, second approver, cooling-off, gate and evidence. Country-specific checks are add-ons. The demo company is in India, so it shows India's checks: GSTIN, PAN, IFSC, Udyam, MSME 45-day, GST 180-day. Checks for Singapore, Indonesia, the Philippines and Australia are also built (tax papers, withholding deadlines, ABN). Adding another country means adding its ID formats and tax rules. The rules engine and the flow don't change.
 
 ---
 
@@ -254,6 +268,8 @@ Other endpoints:
 ---
 
 ## Pricing (benchmarked)
+
+Launch pricing for India, the demo market, is shown in rupees. Other countries would be priced against their local benchmarks in the same way, and large companies and platforms on contract.
 
 | Plan | Price | Anchor |
 |---|---|---|
