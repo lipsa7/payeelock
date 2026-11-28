@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: payeelock
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22.12.0"
+      - key: NODE_ENV
+        value: production
+      - key: DEMO_MCP_TOKEN
+        generateValue: true
+      - key: NETWORK_SALT
+        generateValue: true
+      - key: RESET_DEMO_ON_START
+        value: "0"

@@ -1,0 +1,22 @@
+{
+  "name": "payeelock",
+  "version": "1.0.0",
+  "description": "Payee safety gate for supplier bank-detail changes. Runs on the customer's Claude via MCP. No AI inside.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "seed": "node --disable-warning=ExperimentalWarning src/seed.js --force",
+    "test": "node --disable-warning=ExperimentalWarning test/e2e.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^5.3.0",
+    "nodemailer": "^7.0.13",
+    "zod": "^4.6.7"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}
