@@ -171,7 +171,7 @@ Claude is great at reading the email, but **the email is the attack**. A control
 | Digest / Reports / Audit log / Outbox | Weekly summary, controls report, every action, emails and webhooks |
 | Policy | Cooling-off, first-payment cap, network opt-in, country, retention, digest email, webhook |
 | Connect Claude | Connector link, setup steps, sample prompts and sample fraud email |
-| Plans / Metrics | Pricing with benchmarks; validation metrics |
+| Plans / Metrics | Plan options; validation metrics |
 
 ---
 
@@ -264,22 +264,6 @@ Other endpoints:
 **Webhooks:**
 - `bank_change.held`, `bank_change.approved`, `bank_change.blocked`, `bank_change.rejected`
 - each signed `x-payeelock-signature: sha256=HMAC(secret, body)`
-
----
-
-## Pricing (benchmarked)
-
-Launch pricing for India, the demo market, is shown in rupees. Other countries would be priced against their local benchmarks in the same way, and large companies and platforms on contract.
-
-| Plan | Price | Anchor |
-|---|---|---|
-| Free | ₹0, one company, full core control | Banks give name checks free, so the basics must be free |
-| Pro | ₹999/month | Below Zoho Books Professional and RazorpayX Core (₹1,499/month) |
-| CA firm | ₹9,999/year, unlimited clients | Suvit, a tool CA firms already buy (₹10,000/year) |
-| Automated name checks | ₹10 each after 10 free a month | Indian wholesale about ₹2.50 (Cashfree, third-party listing) |
-| Platform | Negotiated | No public benchmark; e.g. Volopay embeds the gate |
-
-**Cost to run:** ₹0 for AI, because the customer's Claude does the thinking. One small server plus database, shared across all tenants.
 
 ---
 
