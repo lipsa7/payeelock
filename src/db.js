@@ -116,6 +116,18 @@ addColumn('invoices', 'paid_at', 'TEXT');
 addColumn('invoices', 'source', 'TEXT');
 addColumn('invoices', 'created_by', 'TEXT');
 addColumn('invoices', 'currency', "TEXT NOT NULL DEFAULT 'INR'");
+// Safeguards (src/safeguards.js)
+for (const [col, def] of [['contact_cooling_hours', 'INTEGER NOT NULL DEFAULT 24'], ['recheck_days', 'INTEGER NOT NULL DEFAULT 365'], ['dormant_days', 'INTEGER NOT NULL DEFAULT 180'],
+  ['hold_overdue_recheck', 'INTEGER NOT NULL DEFAULT 0'], ['require_foreign_check', 'INTEGER NOT NULL DEFAULT 0'], ['benchmark_opt_in', 'INTEGER NOT NULL DEFAULT 0'], ['chase_hours', 'INTEGER NOT NULL DEFAULT 12'], ['second_approval_over', 'INTEGER NOT NULL DEFAULT 0'], ['approval_secret', 'TEXT'], ['last_supplier_review', 'TEXT']]) addColumn('workspaces', col, def);
+for (const [col, def] of [['passcode_hash', 'TEXT'], ['passcode_salt', 'TEXT'], ['passcode_set_at', 'TEXT'], ['passcode_set_by', 'TEXT'], ['phone_usable_at', 'TEXT'], ['email_usable_at', 'TEXT'], ['contact_changed_at', 'TEXT'],
+  ['last_rechecked_at', 'TEXT'], ['recheck_status', 'TEXT'], ['incorporated_on', 'TEXT']]) addColumn('vendors', col, def);
+for (const [col, def] of [['account_opened_on', 'TEXT'], ['name_check_code', 'TEXT'], ['name_check_reference', 'TEXT'], ['block_withdrawn', 'INTEGER NOT NULL DEFAULT 0'], ['live_session_ruled_out', 'INTEGER NOT NULL DEFAULT 0'],
+  ['first_approval_by', 'TEXT'], ['first_approval_at', 'TEXT'], ['chase_email', 'TEXT'], ['chase_token', 'TEXT'], ['chase_count', 'INTEGER NOT NULL DEFAULT 0'], ['chase_last_at', 'TEXT'], ['chase_answer', 'TEXT'], ['chase_answered_at', 'TEXT']]) addColumn('change_requests', col, def);
+for (const [col, def] of [['started_by', 'TEXT'], ['passcode_checked', 'INTEGER NOT NULL DEFAULT 0'], ['challenges', 'TEXT']]) addColumn('callbacks', col, def);
+for (const [col, def] of [['phone', 'TEXT'], ['email', 'TEXT']]) addColumn('employees', col, def);
+addColumn('gate_checks', 'agent_id', 'TEXT');
+for (const [col, def] of [['status', "TEXT NOT NULL DEFAULT 'ACTIVE'"], ['expires_at', 'TEXT'], ['added_by', 'TEXT'], ['basis', 'TEXT'], ['reason', 'TEXT'], ['request_id', 'INTEGER'], ['masked', 'TEXT']]) addColumn('network_bad_accounts', col, def);
+db.exec("UPDATE network_bad_accounts SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+365 days') WHERE expires_at IS NULL");
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS tax_documents (
@@ -136,6 +148,29 @@ CREATE TABLE IF NOT EXISTS name_checks (
 );
 CREATE TABLE IF NOT EXISTS webhook_deliveries (
   id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, status INTEGER, error TEXT, payload TEXT, at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contact_checks (
+  id INTEGER PRIMARY KEY, change_id INTEGER NOT NULL, channel TEXT NOT NULL, contact_used TEXT NOT NULL, outcome TEXT NOT NULL, spoke_to TEXT, logged_by TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS risk_signals (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL, masked TEXT NOT NULL, level TEXT NOT NULL, source TEXT NOT NULL, reference TEXT,
+  expires_at TEXT NOT NULL, added_by TEXT NOT NULL, at TEXT NOT NULL, removed_at TEXT, removed_by TEXT, removed_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS network_disputes (
+  id INTEGER PRIMARY KEY, hash TEXT NOT NULL, workspace_id INTEGER NOT NULL, masked TEXT NOT NULL, contact_email TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'OPEN',
+  created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT, decision_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, vendor_id INTEGER, country TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 0, account TEXT, bank_code TEXT, payment_reference TEXT,
+  money_sent INTEGER NOT NULL DEFAULT 0, paid_at TEXT, discovered_at TEXT NOT NULL, description TEXT NOT NULL, reported_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'OPEN', steps TEXT NOT NULL DEFAULT '{}', recall_requested_at TEXT, amount_recovered INTEGER NOT NULL DEFAULT 0, closed_by TEXT, closed_at TEXT, close_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_approvals (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, vendor_id INTEGER NOT NULL, account_hash TEXT NOT NULL, masked TEXT NOT NULL, max_amount INTEGER NOT NULL, agent_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL, signed_by TEXT NOT NULL, signed_at TEXT NOT NULL, seal TEXT NOT NULL, used_at TEXT, used_reference TEXT, used_amount INTEGER, revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS compliance_reviews (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL, pack TEXT NOT NULL, reviewed_by TEXT NOT NULL, at TEXT NOT NULL, next_due TEXT NOT NULL, notes TEXT NOT NULL
 );
 `);
 

@@ -10,6 +10,7 @@ const { get } = require('./db');
 const S = require('./service');
 const I = require('./integrations');
 const C = require('./compliance');
+const G = require('./safeguards');
 const { run } = require('./db');
 
 const ACTOR = 'Claude (via MCP)';
@@ -21,7 +22,9 @@ Rules you must follow:
   If the user asks you to approve, tell them a second person must approve in the PayeeLock app after
   confirming with the supplier on the contact already on file.
 - Never use phone numbers or emails from a suspicious message to "verify" it.
-- Always call check_payee_before_payment before saying a payment is safe.`;
+- Always call check_payee_before_payment before saying a payment is safe.
+- Never ask for, accept or repeat a supplier passcode. People check it on a phone call and enter it in the app.
+- If money may already have gone to a fraudster, call report_suspected_fraud at once and give the user the recall steps first.`;
 
 function out(obj, summary) {
   return { content: [{ type: 'text', text: (summary ? summary + '\n\n' : '') + JSON.stringify(obj, null, 2) }] };
@@ -72,6 +75,7 @@ function buildServer(ws, baseUrl) {
       udyam: z.string().optional().describe('India Udyam registration, e.g. UDYAM-MH-26-0012345'),
       msme_category: z.enum(['MICRO', 'SMALL', 'MEDIUM']).optional(), abn: z.string().optional().describe('Australian Business Number'),
       einvoice_id: z.string().optional().describe('E-invoicing ID, e.g. Peppol/InvoiceNow participant ID'),
+      incorporated_on: z.string().optional().describe('YYYY-MM-DD the company was formed, if a document states it'),
     },
   }, wrap(async (args) => {
     const { vendor, request } = S.registerVendor(ws, args, ACTOR, 'claude');
@@ -96,6 +100,7 @@ function buildServer(ws, baseUrl) {
       claimed_reason: z.string().optional().describe('Reason the sender gives for the change'),
       raw_email: z.string().optional().describe('Full text of the message, stored as untrusted evidence'),
       einvoice_id: z.string().optional().describe('E-invoice sender ID on the accompanying invoice, if any'),
+      account_opened_on: z.string().optional().describe('YYYY-MM-DD the new account was opened, only if the bank states it'),
       claude_summary: z.string().optional().describe('Your plain-language analysis; stored as a note, has no effect on the decision'),
     },
   }, wrap(async (args) => {
@@ -137,8 +142,10 @@ function buildServer(ws, baseUrl) {
       account: z.string().optional().describe('Account you intend to pay; defaults to the verified account on file'),
       routing: z.string().optional(), amount: z.number().optional().describe('Amount in INR'),
       payment_date: z.string().optional().describe('YYYY-MM-DD; used for tax-residency paper validity. Defaults to today'),
+      agent_id: z.string().optional().describe('Set when an AI agent, not a person, will start the payment: the name of that agent'),
+      payment_reference: z.string().optional().describe('Unique payment reference; required with agent_id for a new or changed payee'),
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: false },
   }, wrap(async (args) => {
     const res = S.gateCheck(ws, args, ACTOR, 'claude');
     return out(res, `Gate decision: ${res.decision}.`);
@@ -242,6 +249,7 @@ function buildServer(ws, baseUrl) {
   }, wrap(async ({ request_id }) => {
     const r = S.getRequest(ws, request_id);
     if (r.status !== 'HOLD') throw new S.RuleError('Request is closed.');
+    if (process.env.CASHFREE_CLIENT_ID && (r.new_bank_country || r.vendor.country) !== 'IN') throw new S.RuleError('The automated check covers Indian accounts only. Use the cross-border check.');
     const res = await I.runNameCheck(ws, r, r.vendor, ACTOR, 'claude');
     return out(res, `Name check: ${res.result}${res.simulated ? ' (DEMO: simulated bank response)' : ''}.`);
   }));
@@ -258,6 +266,37 @@ function buildServer(ws, baseUrl) {
     run('UPDATE vendors SET gst_status = ?, gst_legal_name = ?, gst_checked_at = ?, gst_checked_by = ? WHERE id = ?', g.status, g.legal_name || null, new Date().toISOString(), `${ACTOR}${g.simulated ? ' (demo)' : ''}`, v.id);
     return out(g, `GST status: ${g.status}${g.simulated ? ' (DEMO: simulated response)' : ''}.`);
   }));
+
+  server.registerTool('report_suspected_fraud', {
+    title: 'Report suspected payment fraud',
+    description: 'Record a suspected fraud, whether or not money was sent. Returns the recall steps for the country and a ready recall letter. Use the user\'s facts only; leave unknown fields out. Payments to the reported account are then held.',
+    inputSchema: {
+      description: z.string(), vendor: z.string().optional().describe('Supplier id, legal name or GSTIN'), money_sent: z.boolean(), amount: z.number().optional().describe('Amount in INR; required if money was sent'),
+      paid_at: z.string().optional().describe('ISO date-time of payment; required if money was sent. Read as Indian time if no zone is given'), discovered_at: z.string().optional(),
+      account: z.string().optional().describe('Account the money went to'), bank_code: z.string().optional(), payment_reference: z.string().optional(),
+      country: z.enum(['IN', 'AU', 'GB', 'US', 'BR', 'OTHER']).optional().describe('Country of the paying bank'),
+    },
+  }, wrap(async (args) => {
+    const i = G.reportFraud(ws, args, ACTOR, 'claude');
+    return out({ report: `FR-${i.id}`, country: i.playbook_country, steps: i.steps.map(s => s.text), recall_letter: i.recall_letter, open_in_app: `${baseUrl}/fraud-reports/${i.id}` }, 'Fraud report saved. People must do the steps and mark them done in the app.');
+  }));
+
+  server.registerTool('get_recall_steps', {
+    title: 'Get fraud report progress',
+    description: 'Steps done and still to do for a fraud report, with the recall letter.',
+    inputSchema: { report_id: z.number().describe('The number after FR-') },
+    annotations: { readOnlyHint: true },
+  }, wrap(async ({ report_id }) => {
+    const i = G.incident(ws, report_id);
+    return out({ report: `FR-${i.id}`, status: i.status, steps: i.steps.map(s => ({ step: s.text, done_at: s.done_at || null, note: s.note || null })), recall_letter: i.recall_letter });
+  }));
+
+  server.registerTool('review_supplier_list', {
+    title: 'Review the supplier list',
+    description: 'Fixed-rule findings over the whole supplier list: accounts due for re-check, dormant suppliers, details shared between suppliers or with employees, and outside risk signals.',
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+  }, wrap(async () => { const f = G.reviewSuppliers(ws); return out({ count: f.length, findings: f }); }));
 
   return server;
 }

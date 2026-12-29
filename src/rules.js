@@ -213,6 +213,17 @@ function evaluateChange(ctx) {
     flags.push(flag('GSTIN_INACTIVE', 'high', `GST portal status recorded as ${vendor.gst_status}.`));
   }
 
+  // Contact, age and outside-intelligence signals.
+  if (ctx.contactRecentlyChanged) flags.push(flag('CONTACT_RECENTLY_CHANGED', 'high', `The supplier's phone or email on file was changed on ${ctx.contactRecentlyChanged.slice(0, 10)}, shortly before this request. Fraudsters often change the contact first.`));
+  if (ctx.contactChangePending) flags.push(flag('CONTACT_CHANGE_PENDING', 'high', 'A change to this supplier\'s phone or email is also waiting for approval.'));
+  if (ctx.verificationFailed) flags.push(flag('VERIFICATION_FAILED', 'high', 'Someone gave a wrong passcode or a wrong answer on a callback for this request.'));
+  if (ctx.accountSignal) flags.push(flag('RECEIVING_ACCOUNT_RISK', { MEDIUM: 'medium', HIGH: 'high', VERY_HIGH: 'critical' }[ctx.accountSignal.level], `${ctx.accountSignal.source} rates this account ${ctx.accountSignal.level.replace('_', ' ')} risk.`));
+  if (ctx.phoneSignal) flags.push(flag('PHONE_ON_FILE_RISK', ctx.phoneSignal.level === 'MEDIUM' ? 'medium' : 'high', `${ctx.phoneSignal.source} rates the phone number on file ${ctx.phoneSignal.level.replace('_', ' ')} risk. A call to it is weaker proof.`));
+  const ageDays = (d) => (d && !isNaN(new Date(d)) ? (Date.now() - new Date(d)) / 86400000 : null);
+  const acctAge = ageDays(request.account_opened_on), firmAge = ageDays(vendor.incorporated_on);
+  if (acctAge !== null && acctAge < 90) flags.push(flag('ACCOUNT_RECENTLY_OPENED', 'medium', `The new account was opened on ${request.account_opened_on}, less than 90 days ago. New accounts are not yet on any blocklist.`));
+  if (firmAge !== null && firmAge < 180) flags.push(flag('COMPANY_RECENTLY_FORMED', 'medium', `The supplier was formed on ${vendor.incorporated_on}, less than 180 days ago. Check that it is not a shell company.`));
+
   const risk = flags.reduce((r, f) => (SEVERITY_RANK[f.severity] > SEVERITY_RANK[r] ? f.severity : r), 'info');
   return { flags, risk };
 }
