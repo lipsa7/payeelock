@@ -2,6 +2,7 @@
 const { all, run, now, audit } = require('./db');
 const S = require('./service');
 const I = require('./integrations');
+const G = require('./safeguards');
 
 function digestText(ws) {
   const w = S.workspace(ws);
@@ -19,6 +20,10 @@ function digestText(ws) {
     `Tax-residency papers expiring within 60 days: ${d.tax_documents_expiring_60d.length}`,
     ...d.tax_documents_expiring_60d.map(t => `  ${t.supplier} ${t.doc_type} valid to ${t.valid_to}${t.expired ? ' (EXPIRED)' : ''}`),
     `Contact-detail changes waiting for a second person: ${d.pending_contact_changes}`,
+    `Supplier review findings: ${d.supplier_review_findings}`,
+    ...G.reviewSuppliers(ws).slice(0, 20).map(f => `  ${f.supplier}: ${f.message}`),
+    `Open fraud reports: ${d.open_fraud_reports}`,
+    `Blocklist disputes to review: ${d.open_blocklist_disputes}`,
     `Approved changes with logged supplier confirmation (7 days): ${d.north_star.approved_with_logged_out_of_band_confirmation} of ${d.north_star.approved_last_7_days}`,
     '', base ? `Open PayeeLock: ${base}/digest` : '',
   ];
@@ -43,10 +48,32 @@ function purgeRetention() {
   }
 }
 
+function reviewAll(before) {
+  for (const w of all('SELECT id FROM workspaces WHERE last_supplier_review IS NULL OR last_supplier_review < ?', before)) {
+    const f = G.reviewSuppliers(w.id);
+    run('UPDATE workspaces SET last_supplier_review = ? WHERE id = ?', now(), w.id);
+    audit(w.id, 'system:scheduler', 'system', 'suppliers.reviewed', null, null, { findings: f.length, high: f.filter(x => x.severity === 'high').length });
+  }
+}
+
+// Ask the bank or provider again, every chase_hours, until it answers, the request closes or the limit is reached.
+async function chasePending() {
+  const rows = all(`SELECT cr.id, cr.workspace_id, cr.chase_last_at, w.chase_hours FROM change_requests cr JOIN workspaces w ON w.id = cr.workspace_id
+    WHERE cr.status = 'HOLD' AND cr.name_lookup = 'PENDING' AND cr.chase_email IS NOT NULL AND cr.chase_answer IS NULL AND cr.chase_count < ? AND w.chase_hours > 0`, S.MAX_CHASES);
+  let sent = 0;
+  for (const r of rows) {
+    if (Date.now() - new Date(r.chase_last_at) < r.chase_hours * 3600000) continue;
+    try { await S.sendChase(r.workspace_id, r.id, 'system:scheduler', 'system'); sent++; } catch (e) { console.error('follow-up', e.message); }
+  }
+  return sent;
+}
+
 async function tick() {
   try {
+    await chasePending();
     purgeRetention();
     const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+    reviewAll(weekAgo);
     for (const w of all("SELECT id FROM workspaces WHERE digest_email IS NOT NULL AND digest_email != '' AND (digest_last_sent IS NULL OR digest_last_sent < ?)", weekAgo)) {
       await sendDigest(w.id).catch(e => console.error('digest', e.message));
     }
@@ -55,4 +82,4 @@ async function tick() {
 
 function start() { setTimeout(tick, 10000); setInterval(tick, 3600000); }
 
-module.exports = { start, sendDigest, digestText, purgeRetention };
+module.exports = { start, sendDigest, digestText, purgeRetention, reviewAll, chasePending };

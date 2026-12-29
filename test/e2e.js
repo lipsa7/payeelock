@@ -74,14 +74,14 @@ async function login(email) {
   const kiranId = 1;
   let r = await priya(`/requests/${kiranId}/callback`, { channel_contact: 'phone|+91 99999 00000', spoke_to: 'x', outcome: 'CONFIRMED' });
   assert(decodeURIComponent(r.location).includes('contact already on file'), 'callback to non-file number must be refused');
-  r = await priya(`/requests/${kiranId}/callback`, { channel_contact: 'phone|+91 79 4000 2211', spoke_to: 'Anil Shah, partner', outcome: 'CONFIRMED' });
+  r = await priya(`/requests/${kiranId}/callback`, { channel_contact: 'phone|+91 79 4000 2211', spoke_to: 'Anil Shah, partner', outcome: 'CONFIRMED', started_by: 'us' });
   assert(r.location.includes('ok='));
   r = await priya(`/requests/${kiranId}/approve`, { reason: 'x' });
   assert(decodeURIComponent(r.location).includes('err='), 'approve should fail before name lookup');
   r = await priya(`/requests/${kiranId}/lookup`, { result: 'MATCH', name: 'KIRAN PACKAGING SOLUTIONS LLP' });
   r = await priya(`/requests/${kiranId}/approve`, { reason: 'x' });
   assert(decodeURIComponent(r.location).toLowerCase().includes('role') || decodeURIComponent(r.location).includes('Segregation'), 'clerk cannot approve');
-  r = await arjun(`/requests/${kiranId}/approve`, { reason: 'Confirmed with Anil Shah on number on file' });
+  r = await arjun(`/requests/${kiranId}/approve`, { reason: 'Confirmed with Anil Shah on number on file', no_live_session: '1' });
   assert(r.location.includes('ok='), 'approver should approve: ' + r.location);
   const g3 = parse(await call('check_payee_before_payment', { vendor: 'Kiran Packaging', amount: 90000 }));
   console.log('Gate after approval:', g3.decision, g3.reasons.map(x => x.code).join(', '));
@@ -120,14 +120,14 @@ async function login(email) {
   const hk = parse(await call('log_bank_change_request', { vendor: 'Shenzhen Precision', new_account: 'HK998877665544', new_routing: 'HSBCHKHHHKH', new_bank_country: 'HK', new_account_name: 'Shenzhen Precision Sensors Co Ltd', sender_email: 'finance@szprecision.cn' }));
   console.log('HK change risk:', hk.risk, hk.red_flags.map(f => f.code).join(','));
   assert.equal(hk.risk, 'high');
-  await priya(`/requests/${hk.request_id}/callback`, { channel_contact: 'phone|+86 755 8888 1234', spoke_to: 'Lily Chen', outcome: 'CONFIRMED' });
+  await priya(`/requests/${hk.request_id}/callback`, { channel_contact: 'phone|+86 755 8888 1234', spoke_to: 'Lily Chen', outcome: 'CONFIRMED', started_by: 'us', q_INVOICE: 'correct', q_ACCOUNT: 'correct' });
   r = await arjun(`/requests/${hk.request_id}/approve`, { reason: 'x' });
   assert(decodeURIComponent(r.location).includes('both channels'), 'second channel required: ' + decodeURIComponent(r.location));
   await priya(`/requests/${hk.request_id}/link`, {});
   const hkPage = await priya(`/requests/${hk.request_id}`);
   const hkTok = hkPage.text.match(/\/c\/([A-Za-z0-9_-]{20,})/)[1];
   await fetch(`${BASE}/c/${hkTok}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'Lily Chen', response: 'CONFIRMED' }) });
-  r = await arjun(`/requests/${hk.request_id}/approve`, { reason: 'Two channels confirmed' });
+  r = await arjun(`/requests/${hk.request_id}/approve`, { reason: 'Two channels confirmed', no_live_session: '1' });
   assert(r.location.includes('ok='), 'approve after two channels: ' + decodeURIComponent(r.location));
   console.log('Two-channel rule: OK');
 
@@ -138,6 +138,12 @@ async function login(email) {
   r = await arjun(`/contact-changes/${ccId}`, { decision: 'approve' });
   assert(decodeURIComponent(r.location).includes('different person'));
   const meera = await login('meera@kapoorandco.in');
+  r = await meera(`/contact-changes/${ccId}`, { decision: 'approve' });
+  assert(decodeURIComponent(r.location).includes('OLD contact'), 'needs the old contact first');
+  await priya(`/contact-changes/${ccId}/check`, { channel: 'phone', outcome: 'CONFIRMED', started_by: 'us', spoke_to: 'Sunil Gupta' });
+  r = await meera(`/contact-changes/${ccId}`, { decision: 'approve' });
+  assert(decodeURIComponent(r.location).includes('second, different channel'), 'needs a second channel');
+  await priya(`/contact-changes/${ccId}/check`, { channel: 'signed_document', outcome: 'CONFIRMED' });
   r = await meera(`/contact-changes/${ccId}`, { decision: 'approve' });
   assert(r.location.includes('ok='));
   vp = await arjun('/vendors/3'); assert(vp.text.includes('+91 90000 00001'));

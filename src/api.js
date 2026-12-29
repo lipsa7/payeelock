@@ -6,6 +6,7 @@
 const express = require('express');
 const { get } = require('./db');
 const S = require('./service');
+const G = require('./safeguards');
 
 const api = express.Router();
 api.use(express.json({ limit: '1mb' }));
@@ -56,5 +57,11 @@ api.post('/invoices', wrap((req) => {
   const gate = S.gateCheck(req.wsId, { vendor: v.id, amount: b.amount }, req.caller, 'platform');
   return { invoice_id: r.id, duplicate: r.duplicate, gate: gate.decision };
 }));
+
+// A bank or data partner can send warnings here. They can only tighten the gate, never loosen it.
+api.post('/risk-signals', wrap((req) => ({ signal_id: G.addSignal(req.wsId, req.body || {}, req.caller, 'platform') })));
+const fraudOut = (i) => ({ report: `FR-${i.id}`, id: i.id, status: i.status, steps: i.steps, recall_letter: i.recall_letter });
+api.post('/fraud-reports', wrap((req) => fraudOut(G.reportFraud(req.wsId, req.body || {}, req.caller, 'platform'))));
+api.get('/fraud-reports/:id', wrap((req) => fraudOut(G.incident(req.wsId, req.params.id))));
 
 module.exports = { api };

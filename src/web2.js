@@ -215,15 +215,15 @@ pub.get('/verify', (req, res) => {
     else if (acct.length < 6) result = '<div class="msg err">Enter the full account number.</div>';
     else {
       const h = R.accountHash(acct);
-      const bad = get('SELECT count(*) AS c FROM network_bad_accounts WHERE hash = ?', h).c;
+      const bad = require('./safeguards').networkReports(h);
       const good = get('SELECT count(*) AS c FROM network_confirmed WHERE hash = ?', h).c;
-      result = bad ? `<div class="card" style="border-color:var(--block)"><div class="gate">${V.badge('REPORTED', 'block')}</div><p>Businesses using PayeeLock have blocked this account as fraudulent <b>${bad}</b> time(s). Do not pay it. Call the person you think you are paying on a number you already had, and report to <b>cybercrime.gov.in</b> or call <b>1930</b> if you have already paid.</p></div>`
+      result = bad ? `<div class="card" style="border-color:var(--block)"><div class="gate">${V.badge('REPORTED', 'block')}</div><p>Businesses using PayeeLock have blocked this account as fraudulent <b>${bad}</b> time(s). Do not pay it. Call the person you think you are paying on a number you already had, and report to <b>cybercrime.gov.in</b> or call <b>1930</b> if you have already paid.</p><p class="small">Is this your account, reported by mistake? <a href="/dispute">Ask for a correction</a>.</p></div>`
         : `<div class="card"><div class="gate">${V.badge('NO REPORTS', 'muted')}</div><p>No PayeeLock customer has reported this account.${good ? ` It has been confirmed by a supplier to ${good} business(es).` : ''} That is <b>not</b> proof it is safe: also use your bank's free name look-up before paying, and confirm any change of bank details by calling a number you already had.</p></div>`;
     }
   }
   res.send(V.layout({ title: 'Check a payee', body: `<div class="login" style="max-width:640px"><div class="card"><h1>Check an account before you pay</h1><p class="sub">Free for anyone paying a builder, contractor, college or supplier. We only compare a one-way fingerprint of the number; we never store what you type.</p>
     <form><label>Account number</label><input name="account" value="${esc(req.query.account || '')}" autocomplete="off"><p><button>Check</button></p></form></div>${result}
-    <p class="small muted"><a href="/sop">Free bank-change policy template</a> · <a href="/login">PayeeLock for businesses</a></p></div>` }));
+    <p class="small muted"><a href="/sop">Free bank-change policy template</a> · <a href="/dispute">Ask for a correction</a> · <a href="/benchmark">Benchmark</a> · <a href="/login">PayeeLock for businesses</a></p></div>` }));
 });
 
 pub.get('/sop', (req, res) => res.send(V.layout({ title: 'Vendor bank change SOP', body: `<div class="card" style="max-width:860px;margin:0 auto">
@@ -232,9 +232,14 @@ pub.get('/sop', (req, res) => res.send(V.layout({ title: 'Vendor bank change SOP
   <ol>
     <li><b>Treat every bank-detail change as a red flag.</b> Changes are uncommon. Never act on a single email, letter or WhatsApp message.</li>
     <li><b>Hold.</b> The new account is not payable until steps 3 to 6 are complete. Keep paying the old verified account if it is still valid, or wait.</li>
-    <li><b>Confirm out of band.</b> Call the supplier on the phone number already in your records, never one in the request. For high-risk changes (foreign account, name mismatch, lookalike email domain) also confirm by a second channel, e.g. a confirmation email to the address on file. Voice and video can be faked.</li>
+    <li><b>Confirm out of band.</b> Call the supplier on the phone number already in your records, never one in the request. For high-risk changes (foreign account, name mismatch, lookalike email domain) also confirm by a second channel, e.g. a confirmation email to the address on file. Voice and video can be faked, so ask for a passcode agreed in advance and put unscripted questions about past dealings. Never confirm or approve during a call or meeting the requester started: hang up and call back.</li>
     <li><b>Check the name.</b> Use your bank's free beneficiary name look-up (RBI requirement for NEFT/RTGS since 1 April 2025) and record what it showed.</li>
-    <li><b>Two people.</b> The person who received the request, the person who called back and the approver must not all be the same person. Changes to a supplier's phone or email on file also need a second person.</li>
+    <li><b>Two people.</b> The person who received the request, the person who called back and the approver must not all be the same person. Changes to a supplier's phone or email on file also need a second person, a confirmation through the old contact and a second channel, and a wait of [24] hours before the new contact is used.</li>
+    <li><b>Re-check old records.</b> Repeat the name look-up for every active supplier at least every [12] months, and remove suppliers you no longer use.</li>
+    <li><b>Two approvers for large amounts.</b> Above [₹10,00,000] at stake, a second, senior approver must also approve.</li>
+    <li><b>Never start a payment from an email.</b> Start it from an approved invoice in your own system, and turn on two-step login for banking.</li>
+    <li><b>Ask your bank to call you back.</b> Some fraudsters send false instructions straight to the bank. Agree that it calls a known number before acting on any emailed instruction.</li>
+    <li><b>Train everyone who pays or changes supplier records,</b> at least once a year, and tell them how to report a suspicion without giving a name.</li>
     <li><b>Cooling-off and first-payment cap.</b> Wait [24] hours after approval and cap the first payment at [₹1,00,000] until the supplier confirms receipt.</li>
     <li><b>Keep evidence.</b> Keep the original message, the callback (number, person, time, outcome), the name look-up result and the approver for [8] years. Auditors ask under CARO 2020 clause 3(xi); many insurers require proof of callback to a number on file before paying a social-engineering claim.</li>
     <li><b>If fraud is suspected:</b> block the account, tell the real supplier, report on cybercrime.gov.in or call 1930 within hours, and inform your bank to attempt a recall.</li>
@@ -244,13 +249,14 @@ const SPEC = {
   name: 'PayeeLock payee-safety gate', version: '1.0',
   principle: 'Agents and platforms may log, read and ask; only people may approve. There is no approve, release or override operation.',
   mcp: { endpoint: '/mcp/{workspace_token}', transport: 'Streamable HTTP (stateless)',
-    tools: ['list_vendors', 'register_vendor', 'log_bank_change_request', 'get_change_status', 'check_payee_before_payment', 'screen_payment_rows', 'list_pending_risks', 'save_note', 'get_evidence_pack_link', 'log_invoice', 'add_tax_document', 'get_tax_status', 'run_bank_name_check', 'lookup_gstin'] },
+    tools: ['list_vendors', 'register_vendor', 'log_bank_change_request', 'get_change_status', 'check_payee_before_payment', 'screen_payment_rows', 'list_pending_risks', 'save_note', 'get_evidence_pack_link', 'log_invoice', 'add_tax_document', 'get_tax_status', 'run_bank_name_check', 'lookup_gstin', 'report_suspected_fraud', 'get_recall_steps', 'review_supplier_list'] },
   rest: { auth: 'Authorization: Bearer {workspace_token}', endpoints: [
-    'POST /api/v1/check-payee {vendor, account?, amount?, payment_date?} -> {decision: ALLOW|HOLD|BLOCK, reasons:[{code,message}]}',
+    'POST /api/v1/check-payee {vendor, account?, amount?, payment_date?, agent_id?, payment_reference?} -> {decision: ALLOW|HOLD|BLOCK, reasons:[{code,message}]}',
     'POST /api/v1/bank-changes {vendor, new_account, new_routing, new_bank_country, new_account_name, sender_email} -> HOLD',
-    'GET /api/v1/bank-changes/{id}', 'POST /api/v1/vendors {legal_name, gstin, ...} (create; contacts on file set only on create)', 'POST /api/v1/invoices {vendor, number, amount, invoice_date}'] },
+    'GET /api/v1/bank-changes/{id}', 'POST /api/v1/vendors {legal_name, gstin, ...} (create; contacts on file set only on create)', 'POST /api/v1/invoices {vendor, number, amount, invoice_date}',
+    'POST /api/v1/risk-signals {kind: ACCOUNT|PHONE, value, level: MEDIUM|HIGH|VERY_HIGH, source, reference?, valid_days?}', 'POST /api/v1/fraud-reports {description, vendor?, money_sent, amount?, paid_at?, account?, country?} -> recall steps and letter', 'GET /api/v1/fraud-reports/{id}'] },
   webhooks: { events: ['bank_change.held', 'bank_change.approved', 'bank_change.blocked', 'bank_change.rejected'], signature: 'x-payeelock-signature: sha256=HMAC(secret, body)' },
-  reason_codes: ['ALLOW_VERIFIED', 'HOLD_NO_VERIFIED_ACCOUNT', 'HOLD_CHANGE_PENDING_VERIFICATION', 'HOLD_COOLING_OFF', 'HOLD_FIRST_PAYMENT_CAP', 'HOLD_GSTIN_INACTIVE', 'HOLD_TAX_RESIDENCY_DOCS', 'HOLD_NO_ABN_WITHHOLD_47', 'BLOCK_UNKNOWN_VENDOR', 'BLOCK_ACCOUNT_NOT_ON_FILE', 'BLOCK_REJECTED_ACCOUNT', 'BLOCK_KNOWN_BAD_ACCOUNT', 'BLOCK_NETWORK_BAD_ACCOUNT', 'BLOCK_EMPLOYEE_ACCOUNT_MATCH', 'BLOCK_DUPLICATE_ACCOUNT', 'INFO_CHANGE_PENDING', 'INFO_WHT_DEADLINE'],
+  reason_codes: ['ALLOW_VERIFIED', 'HOLD_NO_VERIFIED_ACCOUNT', 'HOLD_CHANGE_PENDING_VERIFICATION', 'HOLD_COOLING_OFF', 'HOLD_FIRST_PAYMENT_CAP', 'HOLD_GSTIN_INACTIVE', 'HOLD_TAX_RESIDENCY_DOCS', 'HOLD_NO_ABN_WITHHOLD_47', 'HOLD_ACCOUNT_RISK_SIGNAL', 'HOLD_ACCOUNT_IN_FRAUD_REPORT', 'HOLD_RECHECK_FAILED', 'HOLD_RECHECK_DUE', 'HOLD_AGENT_NEEDS_HUMAN_APPROVAL', 'BLOCK_ACCOUNT_RISK_SIGNAL', 'BLOCK_ACCOUNT_IN_FRAUD_REPORT', 'INFO_ACCOUNT_RISK_SIGNAL', 'INFO_AGENT_APPROVED_BY_PERSON', 'BLOCK_UNKNOWN_VENDOR', 'BLOCK_ACCOUNT_NOT_ON_FILE', 'BLOCK_REJECTED_ACCOUNT', 'BLOCK_KNOWN_BAD_ACCOUNT', 'BLOCK_NETWORK_BAD_ACCOUNT', 'BLOCK_EMPLOYEE_ACCOUNT_MATCH', 'BLOCK_DUPLICATE_ACCOUNT', 'INFO_CHANGE_PENDING', 'INFO_WHT_DEADLINE'],
 };
 pub.get('/api/v1/spec', (req, res) => res.json(SPEC));
 pub.get('/docs', (req, res) => res.send(V.layout({ title: 'Developer docs', body: `<div class="card" style="max-width:960px;margin:0 auto"><h1>PayeeLock gate: tool and API contract</h1><p class="sub">${esc(SPEC.principle)} Machine-readable: <a href="/api/v1/spec">/api/v1/spec</a></p>

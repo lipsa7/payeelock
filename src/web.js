@@ -9,6 +9,8 @@ const { esc, inr, when } = V;
 const I = require('./integrations');
 const C = require('./compliance');
 const W2 = require('./web2');
+const W3 = require('./web3');
+const G = require('./safeguards');
 
 const router = express.Router();
 
@@ -69,6 +71,7 @@ router.get('/lang/:code', (req, res) => {
   res.redirect(req.get('referer') || '/');
 });
 router.use(W2.pub);
+router.use(W3.pub);
 
 router.get('/login', (req, res) => {
   const err = req.query.err ? `<div class="msg err">${esc(req.query.err)}</div>` : '';
@@ -126,6 +129,7 @@ router.post('/c/:token', (req, res) => {
 
 router.use(requireUser);
 router.use(W2.app);
+router.use(W3.app);
 
 // ---------- dashboard ----------
 router.get('/', (req, res) => {
@@ -146,6 +150,9 @@ router.get('/', (req, res) => {
       <div class="card"><div class="kpi">${risk.invoice_deadlines.length}<small><a href="/invoices">invoice deadlines (MSME 45-day, GST 180-day)</a></small></div></div>
       <div class="card"><div class="kpi">${risk.tax_documents_expiring_60d.length}<small><a href="/tax">tax-residency papers expiring in 60 days</a></small></div></div>
       <div class="card"><div class="kpi">${risk.pending_contact_changes}<small>contact-detail changes waiting for a second person</small></div></div>
+      <div class="card"><div class="kpi">${risk.open_fraud_reports}<small><a href="/fraud-reports">open fraud reports</a></small></div></div>
+      <div class="card"><div class="kpi">${risk.supplier_review_findings}<small><a href="/supplier-review">supplier review findings</a></small></div></div>
+      <div class="card"><div class="kpi">${risk.open_blocklist_disputes}<small><a href="/blocklist">blocklist disputes to review</a></small></div></div>
     </div>
     <div class="card"><div class="sp"><h2>${T(req, 'Needs action')}</h2><a href="/requests">All bank changes →</a></div>
     ${risk.held_changes.length ? `<table><tr><th>#</th><th>Supplier</th><th>Risk</th><th>Red flags</th><th>Waiting for</th><th>Source</th><th>Age</th></tr>
@@ -208,6 +215,7 @@ router.get('/requests/:id', (req, res) => {
           <tr><th>Account name</th><td>${esc(v.bank_account_name) || '—'}</td><td>${esc(r.new_account_name)}</td></tr>
           <tr><th>Sender</th><td class="small">domains on file: ${esc(v.email_domains)}</td><td class="mono">${esc(r.sender_email)}</td></tr>
           <tr><th>Reason given</th><td></td><td>${esc(r.claimed_reason)}</td></tr>
+          ${r.account_opened_on ? `<tr><th>Account opened on</th><td></td><td>${esc(r.account_opened_on)}</td></tr>` : ''}
           ${r.amount_mentioned ? `<tr><th>Amount mentioned</th><td></td><td>${inr(r.amount_mentioned)}</td></tr>` : ''}
           ${r.einvoice_id || v.einvoice_id ? `<tr><th>E-invoice ID</th><td class="mono">${esc(v.einvoice_id)}</td><td class="mono">${esc(r.einvoice_id)}</td></tr>` : ''}</table>
           ${open ? `<details class="noprint"><summary>Edit what Claude extracted</summary><form method="post" action="/requests/${r.id}/edit">
@@ -215,6 +223,7 @@ router.get('/requests/:id', (req, res) => {
             <div class="row3"><div><label>Bank country</label><input name="new_bank_country" value="${esc(r.new_bank_country)}"></div><div><label>Account name</label><input name="new_account_name" value="${esc(r.new_account_name)}"></div><div><label>Bank name</label><input name="new_bank_name" value="${esc(r.new_bank_name)}"></div></div>
             <div class="row"><div><label>Sender email</label><input name="sender_email" value="${esc(r.sender_email)}"></div><div><label>Amount mentioned (₹)</label><input name="amount_mentioned" value="${esc(r.amount_mentioned)}"></div></div>
             <div class="row"><div><label>Reason given</label><input name="claimed_reason" value="${esc(r.claimed_reason)}"></div><div><label>E-invoice sender ID</label><input name="einvoice_id" value="${esc(r.einvoice_id)}"></div></div>
+            <label>New account opened on (if the bank told you)</label><input name="account_opened_on" type="date" value="${esc(r.account_opened_on)}">
             <p><button>Save and re-run rules</button> <span class="small muted">Changing bank fields resets earlier confirmations.</span></p></form></details>` : ''}
         </div>
         ${r.raw_email ? `<div class="card"><h2>Original message <span class="small muted">(untrusted, kept as evidence)</span></h2><pre class="email">${esc(r.raw_email)}</pre><p class="small muted mono">SHA-256 ${esc(r.raw_email_sha256)}</p></div>` : ''}
@@ -222,25 +231,39 @@ router.get('/requests/:id', (req, res) => {
       <div>
         <div class="card"><h2>${T(req, '1 · Bank name look-up')}</h2>
           <p class="small muted">Use your bank's free beneficiary name look-up (RBI NEFT/RTGS, mandatory since 1 Apr 2025) or Confirmation of Payee, then record what it showed. The rule exists because the look-up alone lets you pay anyway.</p>
-          <p>Current: <b>${esc(r.name_lookup.replace('_', ' '))}</b>${r.name_lookup_name ? ` — "${esc(r.name_lookup_name)}"` : ''} ${r.name_lookup_by ? `<span class="small muted">by ${esc(r.name_lookup_by)}</span>` : ''}</p>
+          <p>Current: <b>${esc(r.name_lookup.replace('_', ' '))}</b>${r.name_lookup_name ? ` — "${esc(r.name_lookup_name)}"` : ''} ${r.name_lookup_by ? `<span class="small muted">by ${esc(r.name_lookup_by)}</span>` : ''}${r.name_check_reference ? `<br><span class="small">Cross-border check ${esc(r.name_check_code)} · ${esc(r.name_check_reference)}</span>` : ''}</p>
+          <p class="small muted">Match: go on. Close match: needs both a call and the supplier link, and the approver must write why. No match: cannot be approved.</p>
           ${open ? `<form method="post" action="/requests/${r.id}/lookup"><div class="row"><div><label>Result</label><select name="result"><option value="MATCH">Name matches supplier</option><option value="CLOSE_MATCH">Close match</option><option value="MISMATCH">Different name shown</option><option value="UNAVAILABLE">Bank could not show a name</option></select></div><div><label>Name the bank showed</label><input name="name"></div></div><p><button class="secondary">Record result</button></p></form>
-          <form method="post" action="/requests/${r.id}/namecheck"><button class="secondary">Run automated name check</button> <span class="small muted">${(() => { const c = I.creditsThisMonth(req.ws.id); return `${c.used} used this month; ${c.free} free, then ₹${c.price_inr} each.${process.env.CASHFREE_CLIENT_ID ? '' : ' Demo mode: simulated bank response.'}`; })()}</span></form>` : ''}
+          <form method="post" action="/requests/${r.id}/namecheck"><button class="secondary">Run automated name check</button> <span class="small muted">${(() => { const c = I.creditsThisMonth(req.ws.id); return `${c.used} used this month; ${c.free} free, then ₹${c.price_inr} each.${process.env.CASHFREE_CLIENT_ID ? '' : ' Demo mode: simulated bank response.'}`; })()}</span></form>
+          ${r.name_lookup === 'PENDING' ? (() => { const a = r.chase_answer ? JSON.parse(r.chase_answer) : null; return a ? `<div class="need"><b>The bank answered: ${esc(a.code)}</b>${a.name ? `, name "${esc(a.name)}"` : ''}, from ${esc(a.responder)} at ${esc(r.chase_email)}, ${esc(when(r.chase_answered_at))}.<br><span class="small">It does not count until you check it and record it.</span><form method="post" action="/requests/${r.id}/cross-border"><input type="hidden" name="code" value="${esc(a.code)}"><input type="hidden" name="name" value="${esc(a.name)}"><input type="hidden" name="reference" value="${esc(r.name_check_reference)}"><button class="secondary">Checked: record this answer</button></form></div>`
+            : `<div class="need">On hold: waiting for the bank abroad.${r.chase_email ? ` Asking ${esc(r.chase_email)} ${req.ws.chase_hours ? `every ${req.ws.chase_hours} hours` : 'only when you press the button'}. Follow-ups sent: ${r.chase_count} of ${S.MAX_CHASES}.<form method="post" action="/requests/${r.id}/chase"><button class="secondary">Ask again now</button></form>` : ' Add the bank or provider\'s email below to have PayeeLock ask automatically.'}</div>`; })() : ''}
+          <details ${(r.new_bank_country || v.country) !== 'IN' ? 'open' : ''}><summary>Cross-border account check (Swift, iPiD or your bank)</summary><form method="post" action="/requests/${r.id}/cross-border">
+          <div class="row"><div><label>Answer from the supplier's bank</label><select name="code"><option value="PENDING">Asked, waiting for an answer</option><option value="MTCH">MTCH: match</option><option value="MBAM">MBAM: close match</option><option value="NMTC">NMTC: no match</option><option value="NOAP">NOAP: bank cannot say</option><option value="CLOSED">Account closed or not found</option><option value="INCOMPLETE">Details incomplete</option><option value="REFUSED">Bank refused to answer</option><option value="TIMEOUT">No answer in time</option></select></div><div><label>Name the bank gave, if any</label><input name="name"></div></div>
+          <label>Provider and reference</label><input name="reference" required value="${esc(r.name_check_reference)}">
+          <label>If waiting: bank or provider's email for automatic follow-ups</label><input name="chase_email" type="email" value="${esc(r.chase_email)}" placeholder="Leave blank to follow up yourself"><p><button class="secondary">Record check</button></p></form><p class="small muted">Run the check in your provider's own screen and record the answer here. PayeeLock is not connected to Swift or iPiD yet.</p></details>` : ''}
         </div>
         <div class="card"><h2>${T(req, '2 · Confirm with the real supplier')}</h2>
           <p class="small">Contacts on file (set before this request): <b class="mono">${esc(v.contact_phone) || 'no phone'}</b> · <b class="mono">${esc(v.contact_email) || 'no email'}</b></p>
-          ${r.callbacks.map(c => `<div class="note human"><b>${esc(c.outcome)}</b> · ${esc(c.channel)} to ${esc(c.contact_used)}${c.spoke_to ? `, spoke to ${esc(c.spoke_to)}` : ''} · by ${esc(c.logged_by)} · ${esc(when(c.logged_at))}${c.notes ? `<br>${esc(c.notes)}` : ''}</div>`).join('')}
+          ${r.callbacks.map(c => `<div class="note human"><b>${esc(c.outcome)}</b> · ${esc(c.channel)} to ${esc(c.contact_used)}${c.spoke_to ? `, spoke to ${esc(c.spoke_to)}` : ''} · by ${esc(c.logged_by)} · ${esc(when(c.logged_at))}${c.passcode_checked ? ' · passcode correct' : ''}${c.notes ? `<br>${esc(c.notes)}` : ''}</div>`).join('')}
           ${r.links.map(l => `<div class="note human">Confirmation link to <b>${esc(l.sent_to)}</b> · ${l.response ? `<b>${esc(l.response)}</b>${l.responder_name ? ` by ${esc(l.responder_name)}` : ''} ${esc(when(l.responded_at))}` : 'awaiting reply'} · sent by ${esc(l.created_by)}<br><span class="mono small">${esc(base)}/c/${esc(l.token)}</span></div>`).join('')}
-          ${open ? `<h3>Log a callback</h3><form method="post" action="/requests/${r.id}/callback">
+          ${['phone', 'email'].filter(ch => (ch === 'phone' ? v.contact_phone : v.contact_email) && !G.contactUsable(v, ch).ok).map(ch => `<div class="flag high">The ${ch === 'phone' ? 'phone number' : 'email'} on file was changed recently. It cannot confirm a bank change until ${esc(when(G.contactUsable(v, ch).until))}.</div>`).join('')}
+          ${open ? `<h3>Log a callback</h3><p class="small muted">Hang up on any call the requester started, and call the number on file yourself. Voice and video can be faked.</p><form method="post" action="/requests/${r.id}/callback">
             <div class="row"><div><label>Number / address used</label><select name="channel_contact">${v.contact_phone ? `<option value="phone|${esc(v.contact_phone)}">Phone on file: ${esc(v.contact_phone)}</option><option value="whatsapp|${esc(v.contact_phone)}">WhatsApp to number on file: ${esc(v.contact_phone)}</option>` : ''}${v.contact_email ? `<option value="email|${esc(v.contact_email)}">Email on file: ${esc(v.contact_email)}</option>` : ''}</select></div>
             <div><label>Spoke to</label><input name="spoke_to" placeholder="Name and role"></div></div>
             <div class="row"><div><label>Outcome</label><select name="outcome"><option value="CONFIRMED">Supplier confirmed the change</option><option value="DENIED">Supplier denies requesting it</option><option value="NO_ANSWER">No answer</option></select></div><div><label>Notes</label><input name="notes"></div></div>
+            <div class="row"><div><label>Who started the contact?</label><select name="started_by"><option value="">Choose</option><option value="us">We did, using the details on file</option><option value="them">They called or messaged us</option></select></div>
+            <div>${v.passcode_hash ? '<label>Supplier passcode they gave on the call</label><input name="passcode" autocomplete="off">' : '<label>Supplier passcode</label><p class="small muted">None set for this supplier.</p>'}</div></div>
+            <h3>Challenge questions</h3><p class="small muted">Ask in your own words and in any order. ${['high', 'critical'].includes(r.risk) ? '<b>High-risk: at least 2 must be answered correctly, by phone.</b>' : 'Optional for this risk level. One wrong answer means the call does not count.'}</p>
+            ${G.challengeQuestions(v, r).map(q => `<div class="row"><div class="small">${esc(q.question)}<br><span class="muted">Expected: ${esc(q.expected)}</span></div><div><select name="q_${q.code}"><option value="">Not asked</option><option value="correct">Answered correctly</option><option value="wrong">Wrong or avoided</option></select></div></div>`).join('')}
             <p><button>Log callback</button></p></form>
             <p style="display:flex;gap:8px;flex-wrap:wrap"><form method="post" action="/requests/${r.id}/link" class="inline"><button class="secondary">Email confirmation link to ${esc(v.contact_email || 'email on file')}</button></form>
             ${v.contact_phone ? `<a class="btn secondary" target="_blank" rel="noopener" href="https://wa.me/${esc(v.contact_phone.replace(/[^0-9]/g, ''))}?text=${encodeURIComponent(`Hello ${v.contact_name || ''}, this is ${req.ws.name}. We received a request to change your bank account to one ending ${S.mask(r.new_account).slice(-4)}. Did you request this? Please reply YES or NO. (Ref PL-${r.id})`)}">WhatsApp the number on file</a>` : ''}</p>
             <p class="small muted">Only contacts already on file are offered. Numbers or emails in the request itself never count.</p>` : ''}
         </div>
         <div class="card"><h2>${T(req, '3 · Decision')}</h2>
-          ${open ? `<form method="post" action="/requests/${r.id}/approve"><label>Approval note</label><input name="reason" placeholder="e.g. Confirmed with Ramesh (accounts) on file number">
+          ${open && S.needsSecondApproval(req.ws.id, r) ? `<div class="need">${inr(S.amountAtStake(r))} is at stake, so your policy needs two approvers. ${r.first_approval_by ? `First approval: ${esc(r.first_approval_by)}, ${esc(when(r.first_approval_at))}. A different approver must now approve.` : 'No approval yet.'}</div>` : ''}
+          ${open ? `<form method="post" action="/requests/${r.id}/approve"><label>Approval note</label><input name="reason" placeholder="${r.name_lookup === 'CLOSE_MATCH' ? 'Required: why you accept a close name match' : 'e.g. Confirmed with Ramesh (accounts) on file number'}">
+            <label><input type="checkbox" name="no_live_session" value="1" style="width:auto" required> I am not approving this during a call, chat or video meeting the requester started</label>
             <p><button class="ok" ${!r.ready || sodBlock ? 'disabled' : ''}>${T(req, 'Approve change')}</button> ${sodBlock ? `<span class="small muted">${esc(sodBlock)}</span>` : !r.ready ? '<span class="small muted">Complete the steps above first.</span>' : ''}</p></form>
             <form method="post" action="/requests/${r.id}/reject"><label>Reason</label><input name="reason" placeholder="Why rejected">
             <p><button class="secondary" name="fraud" value="0">${T(req, 'Reject')}</button> <button class="danger" name="fraud" value="1">${T(req, 'Block as suspected fraud')}</button></p></form>
@@ -261,7 +284,8 @@ router.post('/requests/:id/edit', act((req) => { S.updateRequest(req.ws.id, rid(
 router.post('/requests/:id/lookup', act((req) => { S.recordNameLookup(req.ws.id, rid(req), req.body.result, req.body.name, req.user); }, 'Name look-up recorded.'));
 router.post('/requests/:id/callback', act((req) => {
   const [channel, contact] = String(req.body.channel_contact || '').split('|');
-  S.logCallback(req.ws.id, rid(req), { channel, contact_used: contact, spoke_to: req.body.spoke_to, outcome: req.body.outcome, notes: req.body.notes }, req.user);
+  S.logCallback(req.ws.id, rid(req), { channel, contact_used: contact, spoke_to: req.body.spoke_to, outcome: req.body.outcome, notes: req.body.notes, started_by: req.body.started_by, passcode: req.body.passcode,
+    answers: Object.fromEntries(Object.entries(req.body).filter(([k]) => k.startsWith('q_')).map(([k, x]) => [k.slice(2), x])) }, req.user);
 }, 'Callback logged.'));
 router.post('/requests/:id/link', async (req, res) => {
   try {
@@ -277,11 +301,12 @@ router.post('/requests/:id/namecheck', async (req, res) => {
   try {
     const r = S.getRequest(req.ws.id, rid(req));
     if (r.status !== 'HOLD') throw new S.RuleError('Request is closed.');
+    if (process.env.CASHFREE_CLIENT_ID && (r.new_bank_country || r.vendor.country) !== 'IN') throw new S.RuleError('The automated check covers Indian accounts only. Use the cross-border check.');
     const x = await I.runNameCheck(req.ws.id, r, r.vendor, req.user.email, 'user');
     res.redirect(`/requests/${rid(req)}?ok=${encodeURIComponent(`Name check: ${x.result}${x.name_at_bank ? ` ("${x.name_at_bank}")` : ''}${x.simulated ? ' (demo: simulated bank response)' : ''}.`)}`);
   } catch (e) { res.redirect(`/requests/${rid(req)}?err=${encodeURIComponent(e.message)}`); }
 });
-router.post('/requests/:id/approve', act((req) => { S.approve(req.ws.id, rid(req), req.user, req.body.reason); }, 'Approved. The new account is now on file.'));
+router.post('/requests/:id/approve', act((req) => { return { r: S.approve(req.ws.id, rid(req), req.user, req.body.reason, { no_live_session: req.body.no_live_session === '1' }) }; }, (x) => x.r.status === 'APPROVED' ? 'Approved. The new account is now on file.' : 'First approval recorded. A second approver must also approve.'));
 router.post('/requests/:id/reject', act((req) => { S.reject(req.ws.id, rid(req), req.user, req.body.reason, req.body.fraud === '1'); }, 'Decision recorded.'));
 router.post('/requests/:id/note', act((req) => { S.addNote(req.ws.id, { request_id: Number(rid(req)), kind: 'comment', body: req.body.body }, req.user.email, 'user'); }, 'Note saved.'));
 
@@ -304,9 +329,11 @@ router.get('/requests/:id/evidence', (req, res) => {
     <h2 style="margin-top:18px">Rule results</h2>${r.flags.map(f => `<div class="flag ${esc(f.severity)}"><code>${esc(f.code)}</code> · ${esc(f.message)}</div>`).join('') || '<p>No flags.</p>'}
     <h2 style="margin-top:18px">Controls performed</h2><table>
       <tr><th>Out-of-band confirmation to contact on file</th><td>${confirmed ? 'Yes' : 'No'}</td></tr>
-      ${r.callbacks.map(c => `<tr><th>Callback</th><td>${esc(c.channel)} to ${esc(c.contact_used)} (on file) · ${esc(c.outcome)} · spoke to ${esc(c.spoke_to || '—')} · by ${esc(c.logged_by)} · ${esc(when(c.logged_at))}</td></tr>`).join('')}
+      ${r.callbacks.map(c => `<tr><th>Callback</th><td>${esc(c.channel)} to ${esc(c.contact_used)} (on file) · ${esc(c.outcome)} · spoke to ${esc(c.spoke_to || '—')} · by ${esc(c.logged_by)} · ${esc(when(c.logged_at))}<br><span class="small">Contact started by: ${c.started_by === 'us' ? 'our team' : c.started_by === 'them' ? 'the other side' : 'not recorded'} · Passcode: ${c.passcode_checked ? 'correct' : c.outcome === 'PASSCODE_FAILED' ? 'WRONG' : 'not used'}${JSON.parse(c.challenges || '[]').filter(q => q.result !== 'not_asked').map(q => `<br>Q: ${esc(q.question)} ${esc(q.result)}`).join('')}</span></td></tr>`).join('')}
       ${r.links.map(l => `<tr><th>Supplier link</th><td>sent to ${esc(l.sent_to)} (on file) by ${esc(l.created_by)} · ${esc(l.response || 'no reply')} ${esc(when(l.responded_at))}</td></tr>`).join('')}
-      <tr><th>Bank name look-up</th><td>${esc(r.name_lookup)} ${r.name_lookup_name ? `("${esc(r.name_lookup_name)}")` : ''} ${r.name_lookup_by ? `by ${esc(r.name_lookup_by)}` : ''}</td></tr>
+      <tr><th>Bank name look-up</th><td>${esc(r.name_lookup)} ${r.name_lookup_name ? `("${esc(r.name_lookup_name)}")` : ''} ${r.name_lookup_by ? `by ${esc(r.name_lookup_by)}` : ''}${r.name_check_reference ? ` · cross-border check ${esc(r.name_check_code)}, ${esc(r.name_check_reference)}` : ''}</td></tr>
+      ${r.first_approval_by ? `<tr><th>First approval (large amount)</th><td>${esc(r.first_approval_by)} on ${esc(when(r.first_approval_at))}</td></tr>` : ''}
+      <tr><th>Not approved during a live call or meeting</th><td>${r.status === 'APPROVED' ? (r.live_session_ruled_out ? 'Confirmed by the approver' : 'Not recorded') : 'Not applicable'}</td></tr>
       <tr><th>Segregation of duties</th><td>Logged by ${esc(r.requested_by)}; confirmed by ${esc([...new Set([...r.callbacks.map(c => c.logged_by), ...r.links.map(l => l.created_by)])].join(', ') || '—')}; decided by ${esc(r.decided_by || '—')}</td></tr>
       <tr><th>Cooling-off / first-payment cap</th><td>${req.ws.cooling_off_hours}h / ${req.ws.first_payment_cap ? inr(req.ws.first_payment_cap) : 'none'} (customer policy)</td></tr></table>
     <h2 style="margin-top:18px">Full timeline</h2><table><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr>
@@ -334,7 +361,8 @@ function vendorForm(v, isApprover) {
   <div class="row"><div><label>Udyam registration (MSME)</label><input name="udyam" value="${esc(v?.udyam)}" placeholder="UDYAM-MH-26-0012345"></div><div><label>MSME category</label><select name="msme_category">${['', 'MICRO', 'SMALL', 'MEDIUM'].map(c => `<option ${(v?.msme_category || '') === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div></div>
   <div class="row"><div><label>ABN (Australian suppliers)</label><input name="abn" value="${esc(v?.abn)}"></div><div><label>E-invoice ID (Peppol / InvoiceNow / MyInvois)</label><input name="einvoice_id" value="${esc(v?.einvoice_id)}"></div></div>
   <label>Company email domains (comma-separated)</label><input name="email_domains" value="${esc(v?.email_domains)}" ${ro('email_domains')}>
-  <div class="row3"><div><label>Contact name</label><input name="contact_name" value="${esc(v?.contact_name)}"></div><div><label>Contact email on file</label><input name="contact_email" value="${esc(v?.contact_email)}" ${ro('contact_email')}></div><div><label>Contact phone on file</label><input name="contact_phone" value="${esc(v?.contact_phone)}" ${ro('contact_phone')}></div></div>`;
+  <div class="row3"><div><label>Contact name</label><input name="contact_name" value="${esc(v?.contact_name)}"></div><div><label>Contact email on file</label><input name="contact_email" value="${esc(v?.contact_email)}" ${ro('contact_email')}></div><div><label>Contact phone on file</label><input name="contact_phone" value="${esc(v?.contact_phone)}" ${ro('contact_phone')}></div></div>
+  <label>Company formed on (if known)</label><input name="incorporated_on" type="date" value="${esc(v?.incorporated_on)}">`;
 }
 
 router.get('/vendors/new', (req, res) => page(req, res, { title: 'Add supplier', active: 'vendors', body: `<h1>Add supplier</h1><p class="sub">Use details from a trusted source such as the signed contract. Bank details start on HOLD.</p>
@@ -373,10 +401,16 @@ router.get('/vendors/:id', (req, res) => {
     </div><div>
       ${pendingCC.map(c => `<div class="card" style="border-color:#e6c07a"><h2>Contact change waiting for a second person</h2><table>${Object.entries(JSON.parse(c.changes)).map(([f, ch]) => `<tr><th>${esc(f)}</th><td class="mono">${esc(ch.from)}</td><td>→</td><td class="mono">${esc(ch.to)}</td></tr>`).join('')}</table>
         <p class="small muted">Proposed by ${esc(c.proposed_by)} · ${esc(when(c.proposed_at))}</p>
+        ${(() => { const rd = G.contactReadiness(c, v); return `${rd.checks.map(x => `<div class="note human">${esc(x.channel.replace('_', ' '))} · ${esc(x.contact_used)} · <b>${esc(x.outcome.replace('_', ' '))}</b> · by ${esc(x.logged_by)}</div>`).join('')}${rd.missing.map(m => `<div class="need">${esc(m)}</div>`).join('') || '<div class="msg ok">Confirmed through two channels. A different person can approve.</div>'}`; })()}
+        <form method="post" action="/contact-changes/${c.id}/check"><div class="row3"><div><label>Confirmed through</label><select name="channel">${v.contact_phone ? `<option value="phone">Old phone: ${esc(v.contact_phone)}</option>` : ''}${v.contact_email ? `<option value="email">Old email: ${esc(v.contact_email)}</option>` : ''}<option value="in_person">In person</option><option value="signed_document">Signed document</option></select></div>
+        <div><label>Result</label><select name="outcome"><option value="CONFIRMED">Supplier confirmed</option><option value="DENIED">Supplier denies it</option><option value="NO_ANSWER">No answer</option></select></div><div><label>Who started the contact?</label><select name="started_by"><option value="">Choose</option><option value="us">We did</option><option value="them">They did</option></select></div></div>
+        <div class="row"><div><label>Spoke to</label><input name="spoke_to"></div><div>${v.passcode_hash ? '<label>Supplier passcode (phone)</label><input name="passcode" autocomplete="off">' : ''}</div></div><p><button class="secondary">Record check</button></p></form>
         <form method="post" action="/contact-changes/${c.id}"><button class="ok" name="decision" value="approve" ${c.proposed_by === req.user.email || !isApprover ? 'disabled' : ''}>Approve</button> <button class="secondary" name="decision" value="reject" ${!isApprover ? 'disabled' : ''}>Reject</button>
         ${c.proposed_by === req.user.email ? '<span class="small muted">You proposed this; someone else must approve.</span>' : ''}</form></div>`).join('')}
       <div class="card"><h2>Edit supplier</h2><form method="post" action="/vendors/${v.id}">${vendorForm(v, isApprover)}<p><button>Save</button></p></form>
-      <p class="small muted">Callbacks use the contact details on file, so changing them needs a second person's approval. Every change is logged.</p></div>
+      <p class="small muted">Callbacks use the contact details on file, so changing them needs the supplier's confirmation through an old contact and a second channel, then a second person's approval. New details wait ${req.ws.contact_cooling_hours} hours before they can confirm a bank change.</p></div>
+      <div class="card"><h2>Supplier passcode</h2><p class="small">${v.passcode_hash ? `Set on ${esc(when(v.passcode_set_at))} by ${esc(v.passcode_set_by)}. It cannot be shown again.` : 'Not set.'} The supplier says it on a callback, so a cloned voice alone is not enough. Agree it in person or by phone, never by email.</p>
+      ${isApprover ? `<form method="post" action="/vendors/${v.id}/passcode"><input name="passcode" minlength="8" required autocomplete="off" placeholder="At least 8 characters"><p><button class="secondary">${v.passcode_hash ? 'Replace' : 'Set'} passcode</button></p></form>` : ''}</div>
       ${notes.length ? `<div class="card"><h2>Notes</h2>${notes.map(n => `<div class="note"><span class="small"><b>${esc(n.kind)}</b> · ${esc(n.author)}</span><br>${esc(n.body)}</div>`).join('')}</div>` : ''}
     </div></div>` });
 });
@@ -484,6 +518,13 @@ router.get('/settings', (req, res) => {
     <label><input type="checkbox" name="treaty_module" value="1" style="width:auto" ${w.treaty_module ? 'checked' : ''} ${can ? '' : 'disabled'}> Tax-residency papers module: hold payments to foreign suppliers when required papers are missing or expired</label>
     <div class="row"><div><label>Your company's country (payer country for tax rules)</label><select name="country" ${can ? '' : 'disabled'}>${['IN', 'SG', 'ID', 'PH', 'AU'].map(c => `<option ${w.country === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
     <div><label>Delete stored email text this many days after a request closes (0 = keep; DPDP data minimisation)</label><input name="retention_days" type="number" min="0" value="${w.retention_days}" ${can ? '' : 'disabled'}></div></div>
+    <h3>Safeguards</h3>
+    <label>Need two approvers when the supplier's open invoices or the amount mentioned reach (₹, 0 = off)</label><input name="second_approval_over" type="number" min="0" value="${w.second_approval_over}" ${can ? '' : 'disabled'}>
+    <label>Ask a bank abroad for a missing answer every (hours, 0 = off)</label><input name="chase_hours" type="number" min="0" value="${w.chase_hours}" ${can ? '' : 'disabled'}>
+    <div class="row3"><div><label>New phone or email waits before it can confirm a bank change (hours)</label><input name="contact_cooling_hours" type="number" min="0" value="${w.contact_cooling_hours}" ${can ? '' : 'disabled'}></div><div><label>Re-check supplier accounts every (days, 0 = off)</label><input name="recheck_days" type="number" min="0" value="${w.recheck_days}" ${can ? '' : 'disabled'}></div><div><label>Call a supplier dormant after (days, 0 = off)</label><input name="dormant_days" type="number" min="0" value="${w.dormant_days}" ${can ? '' : 'disabled'}></div></div>
+    <label><input type="checkbox" name="hold_overdue_recheck" value="1" style="width:auto" ${w.hold_overdue_recheck ? 'checked' : ''} ${can ? '' : 'disabled'}> Hold payments when an account re-check is overdue</label>
+    <label><input type="checkbox" name="require_foreign_check" value="1" style="width:auto" ${w.require_foreign_check ? 'checked' : ''} ${can ? '' : 'disabled'}> Require a cross-border account check for accounts outside India</label>
+    <label><input type="checkbox" name="benchmark_opt_in" value="1" style="width:auto" ${w.benchmark_opt_in ? 'checked' : ''} ${can ? '' : 'disabled'}> Add our figures, without our name, to the public benchmark</label>
     <h3>Notifications and platform integration</h3>
     <div class="row"><div><label>Weekly digest email</label><input name="digest_email" type="email" value="${esc(w.digest_email)}" ${can ? '' : 'disabled'}></div><div><label>Webhook URL (e.g. your Volopay integration)</label><input name="webhook_url" value="${esc(w.webhook_url)}" ${can ? '' : 'disabled'}></div></div>
     <label>Webhook signing secret</label><input name="webhook_secret" value="${esc(w.webhook_secret)}" ${can ? '' : 'disabled'}>
@@ -497,10 +538,12 @@ router.post('/settings', act((req) => {
   const url = String(req.body.webhook_url || '').trim();
   if (url && !/^https:\/\//.test(url) && !/^http:\/\/localhost/.test(url)) throw new S.RuleError('Webhook URL must use https.');
   run(`UPDATE workspaces SET cooling_off_hours = ?, first_payment_cap = ?, large_invoice_threshold = ?, invoice_window_days = ?, require_name_lookup = ?, network_opt_in = ?,
-       treaty_module = ?, country = ?, retention_days = ?, digest_email = ?, webhook_url = ?, webhook_secret = ?, policy_version = policy_version + 1 WHERE id = ?`,
+       treaty_module = ?, country = ?, retention_days = ?, digest_email = ?, webhook_url = ?, webhook_secret = ?,
+       second_approval_over = ?, chase_hours = ?, contact_cooling_hours = ?, recheck_days = ?, dormant_days = ?, hold_overdue_recheck = ?, require_foreign_check = ?, benchmark_opt_in = ?, policy_version = policy_version + 1 WHERE id = ?`,
     n('cooling_off_hours'), n('first_payment_cap'), n('large_invoice_threshold'), Math.max(1, n('invoice_window_days')), req.body.require_name_lookup ? 1 : 0, req.body.network_opt_in ? 1 : 0,
     req.body.treaty_module ? 1 : 0, ['IN', 'SG', 'ID', 'PH', 'AU'].includes(req.body.country) ? req.body.country : 'IN', n('retention_days'),
-    String(req.body.digest_email || '').trim() || null, url || null, String(req.body.webhook_secret || '').trim() || null, req.ws.id);
+    String(req.body.digest_email || '').trim() || null, url || null, String(req.body.webhook_secret || '').trim() || null,
+    n('second_approval_over'), n('chase_hours'), n('contact_cooling_hours'), n('recheck_days'), n('dormant_days'), req.body.hold_overdue_recheck ? 1 : 0, req.body.require_foreign_check ? 1 : 0, req.body.benchmark_opt_in ? 1 : 0, req.ws.id);
   delete req.body.webhook_secret;
   audit(req.ws.id, req.user.email, 'user', 'policy.changed', null, null, req.body);
 }, 'Policy saved.'));
@@ -541,7 +584,7 @@ router.get('/connect', (req, res) => {
       <p class="small">Developer contract: <a href="/docs">/docs</a> · Free public tools: <a href="/verify">check a payee</a>, <a href="/sop">bank-change policy template</a></p></div>
     <div class="card"><h2>Sample suspicious email</h2><pre class="email">${esc(SAMPLE_EMAIL)}</pre></div></div>
     <div class="card"><h2>Claude's tools</h2><table><tr><th>Tool</th><th>What it does</th></tr>
-      ${[['list_vendors', 'Search the vendor master'], ['register_vendor', 'Add a supplier; bank details start on HOLD'], ['log_bank_change_request', 'Log a change from an email; rules run, status HOLD'], ['get_change_status', 'Status, flags, what is still needed'], ['check_payee_before_payment', 'Payment gate: ALLOW / HOLD / BLOCK with reason codes'], ['screen_payment_rows', 'Screen a bulk payment file'], ['list_pending_risks', 'Data for a CFO or weekly note'], ['save_note', 'Save analysis or drafts (never changes a decision)'], ['get_evidence_pack_link', 'Link to the auditor/insurer evidence pack'], ['log_invoice', 'Log an invoice you read; MSME 45-day, GST 180-day, ABN rules'], ['add_tax_document', 'Record a foreign supplier\'s TRC / Form 10F / DGT / 0901 with validity'], ['get_tax_status', 'Tax papers valid on a payment date + withholding deadlines'], ['run_bank_name_check', 'Automated bank name check (credit-metered)'], ['lookup_gstin', 'GST public search: status and legal name']].map(([t, d]) => `<tr><td class="mono">${t}</td><td>${d}</td></tr>`).join('')}
+      ${[['list_vendors', 'Search the vendor master'], ['register_vendor', 'Add a supplier; bank details start on HOLD'], ['log_bank_change_request', 'Log a change from an email; rules run, status HOLD'], ['get_change_status', 'Status, flags, what is still needed'], ['check_payee_before_payment', 'Payment gate: ALLOW / HOLD / BLOCK with reason codes'], ['screen_payment_rows', 'Screen a bulk payment file'], ['list_pending_risks', 'Data for a CFO or weekly note'], ['save_note', 'Save analysis or drafts (never changes a decision)'], ['get_evidence_pack_link', 'Link to the auditor/insurer evidence pack'], ['log_invoice', 'Log an invoice you read; MSME 45-day, GST 180-day, ABN rules'], ['add_tax_document', 'Record a foreign supplier\'s TRC / Form 10F / DGT / 0901 with validity'], ['get_tax_status', 'Tax papers valid on a payment date + withholding deadlines'], ['run_bank_name_check', 'Automated bank name check (credit-metered)'], ['lookup_gstin', 'GST public search: status and legal name'], ['report_suspected_fraud', 'Record a fraud report and get the recall steps and letter'], ['get_recall_steps', 'Progress and recall letter for a fraud report'], ['review_supplier_list', 'Old, dormant, shared or employee-linked supplier details']].map(([t, d]) => `<tr><td class="mono">${t}</td><td>${d}</td></tr>`).join('')}
       <tr><td class="mono">REST: POST /api/v1/check-payee</td><td>Same gate for platforms (e.g. Volopay before a vendor payout). Bearer token = the connector token.</td></tr>
       <tr><td class="mono">REST: POST /api/v1/bank-changes</td><td>Send a vendor-submitted bank change here instead of auto-updating it; it goes on HOLD.</td></tr>
       <tr><td class="mono muted">approve / release / override</td><td><b>Not available to Claude, by design.</b> Emails can carry hidden instructions (prompt injection), so release of money stays with people.</td></tr></table></div>` });

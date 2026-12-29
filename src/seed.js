@@ -34,7 +34,7 @@ function seed(force) {
   const has = get('SELECT count(*) AS c FROM workspaces').c;
   if (has && !force) return false;
   if (force) {
-    for (const t of ['webhook_deliveries', 'name_checks', 'network_confirmed', 'outbox', 'tax_documents', 'contact_changes', 'gate_checks', 'network_bad_accounts', 'audit', 'notes', 'confirm_links', 'callbacks', 'change_requests', 'invoices', 'employees', 'vendors', 'sessions', 'memberships', 'users', 'workspaces']) run(`DELETE FROM ${t}`);
+    for (const t of ['contact_checks', 'risk_signals', 'network_disputes', 'incidents', 'agent_approvals', 'compliance_reviews', 'webhook_deliveries', 'name_checks', 'network_confirmed', 'outbox', 'tax_documents', 'contact_changes', 'gate_checks', 'network_bad_accounts', 'audit', 'notes', 'confirm_links', 'callbacks', 'change_requests', 'invoices', 'employees', 'vendors', 'sessions', 'memberships', 'users', 'workspaces']) run(`DELETE FROM ${t}`);
   }
   db.exec('BEGIN');
   try {
@@ -64,6 +64,10 @@ function seed(force) {
       bank_account: '60012345678901', bank_routing: 'MAHB0000123', bank_country: 'IN', bank_account_name: 'Sai Castings Pvt Ltd' });
     run("UPDATE vendors SET udyam = 'UDYAM-MH-26-0012345', msme_category = 'SMALL' WHERE id = ?", sai);
     run("UPDATE vendors SET einvoice_id = '0195:SGUEN201912345K' WHERE id = ?", sz);
+
+    // Safeguards demo: Sai Castings has a passcode ("blue river 47"); Gupta's account was last checked over a year ago.
+    require('./safeguards').setPasscode(shakti, sai, 'blue river 47', { email: 'arjun@shaktiauto.in', role: 'approver' });
+    run('UPDATE vendors SET bank_verified_at = ? WHERE id = ?', days(-400), gupta);
 
     run('INSERT INTO employees (workspace_id, name, bank_account, bank_routing) VALUES (?,?,?,?)', shakti, 'Rohan Kulkarni (Purchase)', '31234567890123', 'SBIN0001111');
     for (const [v, n, a, d, inv] of [[acme, 'INV-AS-2291', 480000, 3, -27], [sz, 'INV-SZ-0912', 325000, 5, -25], [gupta, 'INV-GL-118', 62000, 2, -28], [kiran, 'INV-KP-077', 90000, 6, -24],

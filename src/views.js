@@ -62,7 +62,7 @@ pre.email{white-space:pre-wrap;background:#fbfbfc;border:1px dashed #cfd5dd;padd
 
 const HI = {
   Dashboard: 'डैशबोर्ड', 'All clients': 'सभी क्लाइंट', 'Bank changes': 'बैंक बदलाव', Suppliers: 'सप्लायर', Invoices: 'इनवॉइस', 'Tax papers': 'टैक्स कागज़ात',
-  'Pay gate': 'भुगतान जाँच', 'Payment file': 'भुगतान फ़ाइल', Digest: 'साप्ताहिक सार', Reports: 'ऑडिट रिपोर्ट', 'Audit log': 'ऑडिट लॉग', Policy: 'नीति',
+  'Pay gate': 'भुगतान जाँच', 'Payment file': 'भुगतान फ़ाइल', Digest: 'साप्ताहिक सार', Reports: 'ऑडिट रिपोर्ट', 'Audit log': 'ऑडिट लॉग', Policy: 'नीति', Safeguards: 'सुरक्षा उपाय',
   'Connect Claude': 'Claude जोड़ें', Plans: 'प्लान', Outbox: 'आउटबॉक्स', Metrics: 'मेट्रिक्स', 'Log out': 'लॉग आउट',
   'Red flags (fixed rules)': 'चेतावनियाँ (तय नियम)', 'Before anyone can approve': 'मंज़ूरी से पहले ज़रूरी', 'Requested change': 'माँगा गया बदलाव',
   '1 · Bank name look-up': '1 · बैंक नाम जाँच', '2 · Confirm with the real supplier': '2 · असली सप्लायर से पुष्टि करें', '3 · Decision': '3 · निर्णय', Notes: 'नोट्स',
@@ -76,7 +76,7 @@ function layout({ title, user, workspaces, ws, active, body, flash, lang }) {
   const nav = [
     ['/', 'Dashboard', 'home'], ...((workspaces || []).length > 1 ? [['/firm', 'All clients', 'firm']] : []),
     ['/requests', 'Bank changes', 'requests'], ['/vendors', 'Suppliers', 'vendors'], ['/invoices', 'Invoices', 'invoices'], ['/tax', 'Tax papers', 'tax'],
-    ['/gate', 'Pay gate', 'gate'], ['/screen', 'Payment file', 'screen'], ['/digest', 'Digest', 'digest'], ['/reports', 'Reports', 'reports'],
+    ['/gate', 'Pay gate', 'gate'], ['/screen', 'Payment file', 'screen'], ['/safeguards', 'Safeguards', 'safeguards'], ['/digest', 'Digest', 'digest'], ['/reports', 'Reports', 'reports'],
     ['/activity', 'Audit log', 'activity'], ['/outbox', 'Outbox', 'outbox'], ['/settings', 'Policy', 'settings'], ['/connect', 'Connect Claude', 'connect'],
     ['/pricing', 'Plans', 'pricing'], ['/metrics', 'Metrics', 'metrics'],
   ];
